@@ -1,4 +1,4 @@
-# DouDouTV —— 安卓手机 + TV 双端视频播放器 v1.0.0
+# DouDouTV —— 安卓手机 + TV 双端视频播放器 v1.0.4
 
 自研的安卓个人影音客户端，**只对接两类来源：Emby 与 TVBox**。
 界面与交互形态参照 Netflix 等主流流媒体客户端的成熟做法（沉浸式大图首页、海报墙、聚焦色背景、十英尺遥控器 UI）。
@@ -29,7 +29,7 @@
 | 元数据刮削 | 可选 TMDB（默认关，需自填 apiKey / read token）；豆瓣热门榜用于搜索联想；刮削结果独立表 `scraped_meta` 复用 |
 | 画质徽章 | 源侧文本先显示，播放期用真实轨道信息校正（分辨率 / HDR / Codec）；分集名一律沿用播放源原名，不自编 `SxxExx` |
 | 手机首页 | Hero 大图轮播 → 继续观看横滑 → 收藏 → 电影 → 剧集 → 动漫 |
-| TV 首页 | Netflix 版一套：整屏轮播 + 一行继续观看，分类挪到「分类」页，常驻导航条；经典版代码保留但入口下线 |
+| TV 首页 | Netflix 版一套：整屏轮播 + 一行继续观看，分类挪到「分类」页，常驻导航条；经典版代码已删除 |
 | 详情页背景 | 封面聚焦色填充，头图向下长距离溶解为整页底色，无硬边接缝 |
 | 断点续播 | Room 记录进度，首页「继续观看」按最近播放排序；返回时恢复离开前的滚动位置与焦点落点（[ReturnSpot](app/src/main/java/com/chen/doudoutv/ui/ReturnSpot.kt)） |
 | 自动连播 | 单集播完自动接 `seriesKey` 内下一集，片尾预热下一集 |
@@ -44,8 +44,7 @@
 ## 二、TV 端布局与设置档位
 
 TV 端界面已收敛成 **Netflix 版一套**（`ui/tv/nf/`：常驻导航条 + 首页只留整屏轮播与继续观看）。
-经典版（`ui/tv/`：顶部横排入口 + 分类行全部铺开）代码原样保留，但入口已下线：
-`Prefs.tvLayout` 读出来恒为 `NETFLIX`，设置页不再提供布局风格选择，存储键与枚举保留不动。
+经典版（`ui/tv/`：顶部横排入口 + 分类行全部铺开）代码已删除，设置页不再提供布局风格选择。
 
 设置页（`TvSettingsScreen`）能改的档位：
 
@@ -240,17 +239,17 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 | 组件 | 本工程版本 | 说明 |
 |---|---|---|
 | Gradle | **8.7**（wrapper） | AGP 8.6.1 要求 ≥ 8.7 |
-| Android Gradle Plugin | **8.6.1** | 需 JDK 17+ |
-| Kotlin | **2.0.21** | Compose 编译器改由 `org.jetbrains.kotlin.plugin.compose` 插件提供 |
-| KSP | **2.0.21-1.0.28** | 版本号必须与 Kotlin 严格一致 |
+| Android Gradle Plugin | **8.6.1** | 需 JDK 21（FongMi 模块使用 Java 21 API） |
+| Kotlin | **2.1.21** | Compose 编译器改由 `org.jetbrains.kotlin.plugin.compose` 插件提供 |
+| KSP | **2.1.21-2.0.1** | 版本号必须与 Kotlin 严格一致 |
 | Compose BOM | **2025.08.00** | 对应 Compose UI 1.9.0 / material3 1.3.2 |
-| compileSdk / targetSdk | 34 / **28** | minSdk 21；targetSdk 28 是 TVBox 壳多线程代理的硬要求（见「关键设计取舍 7」） |
+| compileSdk / targetSdk | 36 / **28** | minSdk 24；targetSdk 28 是 TVBox 壳多线程代理的硬要求（见「关键设计取舍 7」） |
 | Media3 | 1.4.1 | exoplayer / ui / hls / dash / datasource(-okhttp) / database |
 | Room | 2.6.1 | KSP 注解处理，`exportSchema = true` |
 | Coil / OkHttp / Palette | 2.6.0 / 4.12.0 / 1.0.0 | 海报 / 网络 / 聚焦色提取 |
 | jsoup / fastjson / Gson / jpinyin | 1.17.2 / 1.2.83 / 2.10.1 / 1.1.8 | spider 运行时与拼音首字母 |
 
-> ⚠️ KSP 版本号必须和 Kotlin 主版本精确对齐（`2.0.21-X.Y.Z` 对应 Kotlin 2.0.21）。
+> ⚠️ KSP 版本号必须和 Kotlin 主版本精确对齐（`2.1.21-X.Y.Z` 对应 Kotlin 2.1.21）。
 > Compose 编译器自 Kotlin 2.0 起由 `org.jetbrains.kotlin.plugin.compose` 插件发布，
 > 不再使用 `composeOptions { kotlinCompilerExtensionVersion }`。
 > Compose 曾停留在 UI 1.6.8（新版要求 minSdk 23 且焦点行为变化，当时回滚）；
