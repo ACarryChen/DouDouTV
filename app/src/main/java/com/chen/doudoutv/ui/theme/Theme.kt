@@ -17,12 +17,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 
 import com.chen.doudoutv.core.Prefs
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+fun contentOn(background: Color): Color =
+    if (background.luminance() > 0.179f) Color.Black else Color.White
 
 object AppColors {
     // ---------- 三档颜色模式（暗 / 浅 / 跟随系统） ----------
@@ -49,13 +53,17 @@ object AppColors {
     val BrandBase = Color(0xFF8E8E93)
     val BrandSoftBase = Color(0xFFAEAEB4)
 
-    /** 品牌色：跟随设置页选的主题色板，只在组合式上下文里可读 */
+    /** 品牌主色：跟随色板与当前明暗模式。 */
     val Brand: Color
-        @Composable get() = LocalPalette.current.brand
+        @Composable get() = LocalPalette.current.brandFor(lightOn())
 
-    /** 品牌浅色：用于品牌色上的文字与弱强调；浅色模式下直接用品牌色本体保对比度 */
+    /** 品牌渐变顶色与弱强调色，和主色保持同档对比。 */
     val BrandSoft: Color
-        @Composable get() = if (lightOn()) LocalPalette.current.brand else LocalPalette.current.brandSoft
+        @Composable get() = Brand
+
+    /** 品牌实底上的文字/图标色。 */
+    val OnBrand: Color
+        @Composable get() = contentOn(Brand)
 
     /**
      * 材质四层 L0~L3 与文字三级。暗色为纯中性灰（2026-11-10 去蓝调，明度未动）；
@@ -181,29 +189,36 @@ object TvPageText {
  * 所以改成按色板现算。传进来的是色板而不是直接读状态，让「谁订阅了主题」这件事
  * 只发生在 DouDouTvTheme 那一处，下面整棵树都靠 CompositionLocal 各自订阅。
  */
-private fun schemeFor(palette: ThemePalette) = if (AppColors.lightOn()) lightColorScheme(
-    primary = palette.brand,
-    onPrimary = Color.White,
-    primaryContainer = palette.brandSoft,
-    secondary = palette.brand,
-    background = AppColors.Bg,
-    onBackground = AppColors.TextPrimary,
-    surface = AppColors.Surface,
-    onSurface = AppColors.TextPrimary,
-    surfaceVariant = AppColors.SurfaceHi,
-    onSurfaceVariant = AppColors.TextSecondary
-) else darkColorScheme(
-    primary = palette.brand,
-    onPrimary = Color.White,
-    primaryContainer = palette.brandSoft,
-    secondary = palette.brandSoft,
-    background = AppColors.Bg,
-    onBackground = AppColors.TextPrimary,
-    surface = AppColors.Surface,
-    onSurface = AppColors.TextPrimary,
-    surfaceVariant = AppColors.SurfaceHi,
-    onSurfaceVariant = AppColors.TextSecondary
-)
+private fun schemeFor(palette: ThemePalette) = run {
+    val light = AppColors.lightOn()
+    val primary = palette.brandFor(light)
+    val primaryContainer = palette.brandContainerFor(light)
+    if (light) lightColorScheme(
+        primary = primary,
+        onPrimary = contentOn(primary),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = contentOn(primaryContainer),
+        secondary = primary,
+        background = AppColors.Bg,
+        onBackground = AppColors.TextPrimary,
+        surface = AppColors.Surface,
+        onSurface = AppColors.TextPrimary,
+        surfaceVariant = AppColors.SurfaceHi,
+        onSurfaceVariant = AppColors.TextSecondary
+    ) else darkColorScheme(
+        primary = primary,
+        onPrimary = contentOn(primary),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = contentOn(primaryContainer),
+        secondary = primaryContainer,
+        background = AppColors.Bg,
+        onBackground = AppColors.TextPrimary,
+        surface = AppColors.Surface,
+        onSurface = AppColors.TextPrimary,
+        surfaceVariant = AppColors.SurfaceHi,
+        onSurfaceVariant = AppColors.TextSecondary
+    )
+}
 
 /**
  * 手机端字号表。这里列出的档位是唯一真相：没写进来的档位会静默回落到 Material3 默认值，

@@ -708,8 +708,7 @@ fun TvPillButton(
             .padding(tvButtonPadding(size))
     ) {
         val textColor = when {
-            // 实底压黑字：品牌色明度在中档，黑字比白字对比度高一倍
-            primary -> Color.Black
+            primary -> AppColors.OnBrand
             size == TvButtonSize.Sm -> if (onDark) TvPageText.Body else TvText.Body
             else -> if (onDark) TvPageText.Title else TvText.Title
         }

@@ -204,7 +204,7 @@ fun ScrapedBadge(rating: Double?, compact: Boolean) {
  * 手机端顶栏上的刮削按钮。
  *
  * 与详情页「播放」主按钮同一套材质（[ButtonMaterial.primaryStops] 品牌渐变实底
- * + 上缘内高光 + 黑字），圆角矩形。原来是胶囊 + 品牌薄底 + 蓝 TMDB 图标：
+ * + 上缘内高光 + 对比色文字），圆角矩形。原来是胶囊 + 品牌薄底 + 蓝 TMDB 图标：
  * 胶囊违反 NF 形状口径，红底蓝字打架，薄底描边读起来像禁用态。
  * 按钮语义是「刮削」这个动作，署名交给海报角标和详情页，这里不再嵌图标。
  *
@@ -220,6 +220,7 @@ fun PhoneScrapeButton(
 ) {
     val brand = AppColors.Brand
     val brandSoft = AppColors.BrandSoft
+    val contentColor = AppColors.OnBrand
     Box(
         Modifier
             .clip(Radius.Md)
@@ -237,7 +238,7 @@ fun PhoneScrapeButton(
             if (running) {
                 CircularProgressIndicator(
                     strokeWidth = 2.dp,
-                    color = Color.Black,
+                    color = contentColor,
                     modifier = Modifier.size(13.dp)
                 )
             }
@@ -245,7 +246,7 @@ fun PhoneScrapeButton(
                 text = if (running) "$done/$total 取消" else "刮削",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.Black,
+                color = contentColor,
                 maxLines = 1
             )
         }

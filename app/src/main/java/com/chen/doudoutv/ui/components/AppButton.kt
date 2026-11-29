@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Edge
+import com.chen.doudoutv.ui.theme.contentOn
 import com.chen.doudoutv.ui.theme.Motion
 import com.chen.doudoutv.ui.theme.Radius
 
@@ -158,9 +159,8 @@ fun AppButton(
     }
     val content = when {
         !enabled -> AppColors.TextTertiary
-        // 实底档一律黑字。品牌色明度都在中档，黑字对比度比白字高一倍
-        // （石墨蓝上黑字 6.6:1、白字只有 3.22:1），深字压亮底也是当下高端 UI 的通行做法。
-        variant == AppButtonVariant.Primary || variant == AppButtonVariant.Danger -> Color.Black
+        variant == AppButtonVariant.Primary -> AppColors.OnBrand
+        variant == AppButtonVariant.Danger -> contentOn(AppColors.Danger)
         // Secondary 是玻璃底：浅色下玻璃翻成黑透明，文字也跟着翻深；压图档钉白
         variant == AppButtonVariant.Secondary ->
             if (onImage || !AppColors.lightOn()) Color.White else AppColors.TextPrimary

@@ -7,36 +7,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.chen.doudoutv.core.Prefs
 
-/**
- * 一套全局主题色。
- *
- * 只描述「品牌色」这两个值，不动 Bg / Surface / TextPrimary 这些中性色：
- * 中性色是整套界面的对比度基线，跟着色板一起漂会把文字可读性重新变成未知量，
- * 而背景的氛围感本来就该由 [themeBackdrop] 的光晕层来做，不需要改底色本身。
- */
+/** 品牌色按明暗模式分档，持久化 id 保持不变。 */
 data class ThemePalette(
     val id: String,
     val label: String,
     val brand: Color,
-    val brandSoft: Color
-)
+    val brandSoft: Color,
+    val brandDark: Color = brandSoft,
+    val brandContainerDark: Color = brand
+) {
+    fun brandFor(light: Boolean): Color = if (light) brand else brandDark
 
-/**
- * 6 套色板，第 0 套是默认态（NF红）。品牌色直接当按钮底色、文字纯黑，
- * 所以每套色阶最底档 lerp(brand, Black, 0.16) 都有黑字对比 ≥3.2 的亮度下限。
- * 红线：id=graphite 不改（改了存量设备会被 paletteFor 判残留回落默认板，用户看到「选的色没了」）。
- * 已裁掉的两套（鸢尾/霜青，AI 默认感、低饱和显脏）由 paletteFor 回落 NF红。
- * brandSoft 统一规则：HSL 同色相、明度 +13 点（上限 82%）、饱和度 ×0.90，不再逐套手配。
- */
+    fun brandContainerFor(light: Boolean): Color = if (light) brandSoft else brandContainerDark
+}
+
+/** 六套色板，第 0 套是默认态；id 是持久化键，不能随显示名修改。 */
 val ThemePalettes: List<ThemePalette> = listOf(
+    // graphite 是历史键，显示名虽为 NF红也不能改 id。
     ThemePalette("graphite", "NF红", Color(0xFFD93D44), Color(0xFFDE7A7F)),
     ThemePalette("celadon", "青 瓷", Color(0xFF1CA193), Color(0xFF2FD0BF)),
     ThemePalette("copper", "赤 铜", Color(0xFFBF834D), Color(0xFFCCA582)),
     ThemePalette("rouge", "胭 脂", Color(0xFFD66F90), Color(0xFFE1A6B9)),
-    // id 仍是 bamboo：存储键一改，已经选中这套的设备就被 paletteFor 判成旧版本残留、
-    // 回落默认色板 —— 用户看到的结果是「我选的色自己没了」。改名字不动键。
     ThemePalette("bamboo", "Plex橙", Color(0xFFDF813A), Color(0xFFE2A679)),
-    ThemePalette("violet", "紫罗兰", Color(0xFF7C3AED), Color(0xFFA67DEC))
+    ThemePalette(
+        id = "violet",
+        label = "紫罗兰",
+        brand = Color(0xFF745586),
+        brandSoft = Color(0xFFEADDF0),
+        brandDark = Color(0xFFD0B9DD),
+        brandContainerDark = Color(0xFF5B3D6D)
+    )
 )
 
 val DefaultPalette: ThemePalette = ThemePalettes.first()

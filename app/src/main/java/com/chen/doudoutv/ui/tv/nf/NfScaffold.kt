@@ -669,7 +669,7 @@ fun NfActionButton(
     /** 左侧真图标；为空时只出文案 */
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     /**
-     * 主操作（搜索、添加来源、只用这个来源）传 true：品牌渐变实底 + 黑字。
+     * 主操作（搜索、添加来源、只用这个来源）传 true：品牌渐变实底 + 对比色文字。
      * 次操作（清空、取消、重试）保持默认：磨砂玻璃 + 白字。
      */
     primary: Boolean = false
@@ -678,7 +678,7 @@ fun NfActionButton(
     val focused by interaction.collectIsFocusedAsState()
     val brand = AppColors.Brand
     val brandSoft = AppColors.BrandSoft
-    val contentColor = if (primary) Color.Black else TvText.Title
+    val contentColor = if (primary) AppColors.OnBrand else TvText.Title
     Box(
         modifier
             .then(

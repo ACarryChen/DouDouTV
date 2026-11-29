@@ -503,56 +503,64 @@ fun TvSettingsScreen(
                                 )
                             }
 
-                            4 -> {
-                                TvSettingRow(
-                                    title = "使用 TMDB 刮削",
-                                    hint = "开启后自动补全海报、评分、简介与演职员",
-                                    focusRequester = paneFirstFocus,
-                                    onClick = {
-                                        tmdbOn = !tmdbOn
-                                        Prefs.tmdbEnabled = tmdbOn
-                                        engineTick++
-                                    },
-                                    value = if (tmdbOn) "已开启" else "已关闭",
-                                    accent = tmdbOn
-                                )
-
-                                if (tmdbOn) {
-                                    TvSettingField(
-                                        label = "Read Access Token（v4）",
-                                        value = tmdbToken,
-                                        placeholder = "粘贴以 eyJ 开头的令牌",
-                                        onEditingChange = { tokenEditing = it },
-                                        onValueChange = {
-                                            tmdbToken = it
-                                            Prefs.tmdbReadToken = it
-                                            // 填了令牌就自动打开总开关，避免「密钥填了但刮削没生效」的困惑
-                                            if (it.isNotBlank() && !tmdbOn) {
-                                                tmdbOn = true
-                                                Prefs.tmdbEnabled = true
-                                            }
+                            4 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TvSettingRow(
+                                        title = "使用 TMDB 刮削",
+                                        hint = "开启后自动补全海报、评分、简介与演职员",
+                                        focusRequester = paneFirstFocus,
+                                        onClick = {
+                                            tmdbOn = !tmdbOn
+                                            Prefs.tmdbEnabled = tmdbOn
                                             engineTick++
-                                        }
-                                    )
-                                    Text(
-                                        "TMDB 账号 → Settings → API → Read Access Token，整串复制。",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TvText.Meta
+                                        },
+                                        value = if (tmdbOn) "已开启" else "已关闭",
+                                        accent = tmdbOn
                                     )
 
-                                    val tmdbActive = activeEngine == ScrapeEngine.TMDB
-                                    Text(
-                                        when {
-                                            tmdbActive -> "当前方案：TMDB 刮削"
-                                            Prefs.tmdbReadToken.isBlank() -> "当前方案：本地元数据（尚未填写令牌）"
-                                            else -> "当前方案：本地元数据"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (tmdbActive) AppColors.Brand else TvText.Body
-                                    )
+                                    if (tmdbOn) {
+                                        TvSettingField(
+                                            label = "Read Access Token（v4）",
+                                            value = tmdbToken,
+                                            placeholder = "粘贴以 eyJ 开头的令牌",
+                                            onEditingChange = { tokenEditing = it },
+                                            onValueChange = {
+                                                tmdbToken = it
+                                                Prefs.tmdbReadToken = it
+                                                // 填了令牌就自动打开总开关，避免「密钥填了但刮削没生效」的困惑
+                                                if (it.isNotBlank() && !tmdbOn) {
+                                                    tmdbOn = true
+                                                    Prefs.tmdbEnabled = true
+                                                }
+                                                engineTick++
+                                            }
+                                        )
+                                        Text(
+                                            "TMDB 账号 → Settings → API → Read Access Token，整串复制。",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TvText.Meta
+                                        )
+
+                                        val tmdbActive = activeEngine == ScrapeEngine.TMDB
+                                        Text(
+                                            when {
+                                                tmdbActive -> "当前方案：TMDB 刮削"
+                                                Prefs.tmdbReadToken.isBlank() -> "当前方案：本地元数据（尚未填写令牌）"
+                                                else -> "当前方案：本地元数据"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (tmdbActive) AppColors.Brand else TvText.Body
+                                        )
+                                    }
                                 }
 
-                                // 清除刮削缓存不依赖 tmdbOn 状态：关掉开关后旧条目还在，用户照样可能想清掉。
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(1.dp)
+                                        .background(Edge.Hairline)
+                                )
+
                                 TvSettingAction(
                                     title = "刮削缓存",
                                     hint = "已记住 $cacheCount 部影片，同名同年不再联网重刮",
@@ -568,11 +576,7 @@ fun TvSettingsScreen(
                                     }
                                 )
 
-                                // 数据来源并入刮削：它本就是一句声明，开启 TMDB 时挂在底部。
-                                if (tmdbOn) {
-                                    Spacer(Modifier.height(4.dp))
-                                    TmdbDisclaimer()
-                                }
+                                TmdbDisclaimer()
                             }
 
                             else -> {
@@ -657,7 +661,7 @@ fun TvSettingsScreen(
                     options = ThemePalettes,
                     label = { it.label },
                     selected = AppPalette.current,
-                    dot = { it.brand },
+                    dot = { it.brandFor(AppColors.lightOn()) },
                     hint = "只换强调色与背景氛围，文字层级和中性底色保持不变。",
                     onPick = { AppPalette.select(it.id) },
                     onDismiss = dismiss

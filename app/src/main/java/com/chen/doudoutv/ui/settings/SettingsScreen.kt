@@ -342,13 +342,17 @@ fun SettingsScreen(vm: LibraryViewModel) {
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
-                        RowDivider()
-                        ScrapeCacheRow(vm = vm, scope = scope)
                     }
                 }
-                // 关掉 tmdbOn 后旧条目还在，声明照样可见；没开过也可能有残留需要清
-                if (tmdbOn) {
-                    Column(Modifier.padding(top = 8.dp)) { TmdbDisclaimer() }
+                Spacer(Modifier.height(8.dp))
+                GroupCard {
+                    ScrapeCacheRow(vm = vm, scope = scope)
+                }
+                Spacer(Modifier.height(8.dp))
+                GroupCard {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        TmdbDisclaimer()
+                    }
                 }
             }
 
@@ -425,7 +429,12 @@ fun SettingsScreen(vm: LibraryViewModel) {
                             .size(22.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(
-                                Brush.linearGradient(listOf(palette.brand, palette.brandSoft))
+                                Brush.linearGradient(
+                                    listOf(
+                                        palette.brandFor(AppColors.lightOn()),
+                                        palette.brandContainerFor(AppColors.lightOn())
+                                    )
+                                )
                             )
                     )
                 },
@@ -462,7 +471,7 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = Prefs.ThemeMode.values().toList(),
                 label = { it.modeLabel() },
                 selected = AppColors.themeMode,
-                subtitle = "「跟随系统」随系统深浅色自动切换；浅色只在手机端生效，TV 端与播放器保持暗色",
+                subtitle = "「跟随系统」随系统深浅色自动切换；手机与电视浏览界面共用此设置，播放器保持暗色",
                 onPick = {
                     Prefs.themeMode = it
                     AppColors.themeMode = it

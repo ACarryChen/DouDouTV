@@ -3,6 +3,7 @@ package com.chen.doudoutv.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.chen.doudoutv.R
 import com.chen.doudoutv.ui.theme.AppColors
@@ -32,41 +32,25 @@ private val TmdbBlue = Color(0xFF01B4E4)
  * 详情页与设置页共用，避免两处样式写岔。
  */
 
-/**
- * TMDB 标识徽章：品牌蓝底 + 胶片图标 + "TMDB" 文字。
- * 图标是自绘几何图形（res/drawable/ic_tmdb_logo.xml），不引用官方商标文件。
- */
+/** TMDB 官方矢量标识，白字压在品牌蓝底上。 */
 @Composable
-fun TmdbLogoBadge(modifier: Modifier = Modifier, compact: Boolean = false) {
-    Row(
+fun TmdbLogoBadge(modifier: Modifier = Modifier) {
+    Box(
         modifier = modifier
             .clip(Radius.Sm)
             .background(TmdbBlue)
-            .padding(
-                horizontal = if (compact) 6.dp else 8.dp,
-                vertical = if (compact) 2.dp else 4.dp
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(4.dp),
+        contentAlignment = Alignment.Center
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_tmdb_logo),
-            contentDescription = null,
-            modifier = Modifier.size(if (compact) 10.dp else 13.dp)
-        )
-        Text(
-            text = "TMDB",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            fontWeight = FontWeight.ExtraBold
+            contentDescription = "TMDB",
+            modifier = Modifier.size(24.dp)
         )
     }
 }
 
-/**
- * 详情页用的轻量署名行：徽章 + 固定声明。
- * 叠在海报渐变区上，所以文字用半透明白，避免抢标题的视觉焦点。
- */
+/** 详情页用的轻量署名行，文字压在海报渐变区上。 */
 @Composable
 fun TmdbCreditLine(modifier: Modifier = Modifier) {
     Row(
