@@ -22,13 +22,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Image
@@ -39,13 +40,16 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,12 +69,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chen.doudoutv.R
 import com.chen.doudoutv.data.scrape.ScrapeStrategy
 import com.chen.doudoutv.core.AppCache
+import com.chen.doudoutv.core.AppIcon
+import com.chen.doudoutv.core.AppIconSwitcher
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.core.VideoCache
 import com.chen.doudoutv.player.PlayerFactory
@@ -78,7 +82,6 @@ import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.ui.components.GlassBarClearance
 import com.chen.doudoutv.ui.components.TmdbDisclaimer
-import com.chen.doudoutv.ui.components.ThemeSwatch
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.AppPalette
@@ -94,10 +97,10 @@ private const val PREFS_NAME = "app_prefs"
 private const val KEY_FORCE_TV = "force_tv_mode"
 
 /** 关于页的版本号：与 build.gradle.kts 的 versionName、CHANGELOG.md 一起改（发版纪律见 README「发版纪律」） */
-internal const val APP_VERSION_LABEL = "DouDouTV 1.0.3"
+internal const val APP_VERSION_LABEL = "DouDouTV 1.0.4"
 
 /** 根面板与关于页用的纯数字短版本号，跟 [APP_VERSION_LABEL] 同一批改 */
-internal const val APP_VERSION_SHORT = "1.0.3"
+internal const val APP_VERSION_SHORT = "1.0.4"
 
 /** 强制 TV 模式开关（测试用）。true 时覆盖系统判断 */
 fun Context.forceTvMode(): Boolean =
@@ -109,7 +112,7 @@ fun Context.setForceTvMode(enabled: Boolean) {
 }
 
 /** 设置页上「点开才展开选项」的那几组，一次只开一个弹窗 */
-internal enum class SettingChoice { PosterSize, Theme, ThemeMode, VideoTier, CardMotion, PlayerKernel }
+internal enum class SettingChoice { PosterSize, Theme, ThemeMode, VideoTier, CardMotion, PlayerKernel, AppIcon }
 
 /** 三档颜色模式的显示名 */
 internal fun Prefs.ThemeMode.modeLabel(): String = when (this) {
@@ -170,6 +173,8 @@ fun SettingsScreen(vm: LibraryViewModel) {
     // Prefs 背后是 SharedPreferences，写它不会触发重组；行上的当前值得自己留一份状态
     var posterSize by remember { mutableStateOf(Prefs.posterSize) }
     var videoTier by remember { mutableStateOf(Prefs.videoCacheTier) }
+    // 桌面图标：写 Prefs 不触发重组，选中态得自己留一份
+    var appIcon by remember { mutableStateOf(AppIcon.from(Prefs.appIcon)) }
     var skipIntro by remember { mutableStateOf(Prefs.skipIntroEnabled) }
     var playerKernel by remember { mutableStateOf(Prefs.playerKernel) }
     var videoCacheBytes by remember { mutableStateOf(0L) }
@@ -226,6 +231,16 @@ fun SettingsScreen(vm: LibraryViewModel) {
                         title = "缩略图大小",
                         value = posterSize.label(),
                         onClick = { choice = SettingChoice.PosterSize }
+                    )
+                }
+                GroupHead("桌面")
+                GroupCard {
+                    NavRow(
+                        icon = Icons.Filled.Apps,
+                        title = "应用图标",
+                        value = appIcon.label,
+                        valueAccent = true,
+                        onClick = { choice = SettingChoice.AppIcon }
                     )
                 }
             }
@@ -386,37 +401,44 @@ fun SettingsScreen(vm: LibraryViewModel) {
             SettingsPage.ABOUT -> AboutPage()
         }
 
-        // ---------- 选项弹窗：一次只开一个 ----------
+        // ---------- 选项弹层：一次只开一个 ----------
         when (choice) {
-            SettingChoice.PosterSize -> ChoiceDialog(
+            SettingChoice.PosterSize -> ChoiceSheet(
                 title = "缩略图大小",
                 options = Prefs.PosterSize.values().toList(),
                 label = { it.label() },
                 selected = posterSize,
-                hint = null,
+                subtitle = "影响首页与媒体库的海报尺寸",
                 onPick = { Prefs.posterSize = it; posterSize = it },
                 onDismiss = { choice = null }
             )
 
-            SettingChoice.Theme -> ChoiceDialog(
+            SettingChoice.Theme -> ChoiceSheet(
                 title = "主题色",
                 options = ThemePalettes,
                 label = { it.label },
                 selected = AppPalette.current,
-                swatch = { palette ->
-                    ThemeSwatch(palette, selected = palette.id == AppPalette.current.id, onClick = { })
+                subtitle = "只换强调色与背景氛围，文字层级与中性底色保持不变",
+                leading = { palette ->
+                    Box(
+                        Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(
+                                Brush.linearGradient(listOf(palette.brand, palette.brandSoft))
+                            )
+                    )
                 },
-                hint = "只换强调色与背景氛围，文字层级与中性底色保持不变。",
                 onPick = { AppPalette.select(it.id) },
                 onDismiss = { choice = null }
             )
 
-            SettingChoice.VideoTier -> ChoiceDialog(
+            SettingChoice.VideoTier -> ChoiceSheet(
                 title = "视频缓存容量上限",
                 options = Prefs.VideoCacheTier.values().toList(),
                 label = { it.label },
                 selected = videoTier,
-                hint = "只给看过的网盘内容留一份，看完的自动删，超出上限先清最久没看的。",
+                subtitle = "只给看过的网盘内容留一份，看完的自动删，超出上限先清最久没看的",
                 onPick = { t ->
                     val previous = Prefs.videoCacheTier
                     if (previous != t) {
@@ -434,13 +456,13 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 onDismiss = { choice = null }
             )
 
-            // 颜色模式三档：选中即生效不关窗（与其它档位弹窗同口径）；浅色只作用于手机端浏览界面
-            SettingChoice.ThemeMode -> ChoiceDialog(
+            // 颜色模式三档：选中即生效不关窗（与其它档位弹层同口径）；浅色只作用于手机端浏览界面
+            SettingChoice.ThemeMode -> ChoiceSheet(
                 title = "颜色模式",
                 options = Prefs.ThemeMode.values().toList(),
                 label = { it.modeLabel() },
                 selected = AppColors.themeMode,
-                hint = "「跟随系统」随系统深浅色自动切换；浅色只在手机端生效，TV 端与播放器保持暗色。",
+                subtitle = "「跟随系统」随系统深浅色自动切换；浅色只在手机端生效，TV 端与播放器保持暗色",
                 onPick = {
                     Prefs.themeMode = it
                     AppColors.themeMode = it
@@ -451,13 +473,43 @@ fun SettingsScreen(vm: LibraryViewModel) {
             // 这一组只挂在 TV 设置页：手机端没有对应开关，落到这里就是空转
             SettingChoice.CardMotion -> Unit
 
-            SettingChoice.PlayerKernel -> ChoiceDialog(
+            SettingChoice.PlayerKernel -> ChoiceSheet(
                 title = "播放内核",
                 options = listOf(Prefs.KERNEL_FONGMI, Prefs.KERNEL_CLASSIC),
                 label = { playerKernelLabel(it) },
                 selected = playerKernel,
-                hint = "FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原自研 Exo 直连。改动在下次进播放器时生效。",
+                subtitle = "改动在下次进播放器时生效",
+                hint = "FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原自研 Exo 直连。",
                 onPick = { Prefs.playerKernel = it; playerKernel = it },
+                onDismiss = { choice = null }
+            )
+
+            // 应用图标：桌面入口换图标，桌面自身缓存，改完提示重启
+            SettingChoice.AppIcon -> ChoiceSheet(
+                title = "应用图标",
+                options = AppIcon.entries.toList(),
+                label = { it.label },
+                selected = appIcon,
+                subtitle = "选择桌面图标样式",
+                leading = { icon ->
+                    Image(
+                        painter = painterResource(icon.previewRes),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                },
+                onPick = { picked ->
+                    if (picked != appIcon) {
+                        appIcon = picked
+                        Prefs.appIcon = picked.id
+                        AppIconSwitcher.apply(ctx, picked)
+                        // 这项选完就收工：关掉弹层，顺势把「重启后生效」顶上来
+                        choice = null
+                        vm.message = "已切换为「${picked.label}」，重启后生效"
+                    }
+                },
                 onDismiss = { choice = null }
             )
 
@@ -513,7 +565,7 @@ private fun RootPanel(
             NavRow(
                 icon = Icons.Filled.Palette,
                 title = "界面",
-                sub = "主题色 · 颜色模式 · 缩略图",
+                sub = "主题色 · 颜色模式 · 缩略图 · 应用图标",
                 value = themeLabel,
                 valueAccent = true,
                 onClick = { onOpen(SettingsPage.INTERFACE) }
@@ -935,8 +987,9 @@ private fun AboutPage() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // 用真正的应用图标（launcher 同款 mipmap），不再画占位的品牌渐变 + PlayCircle
+            // 图标跟着用户在「界面 → 应用图标」选的那套走
             Image(
-                painter = painterResource(R.mipmap.ic_launcher),
+                painter = painterResource(AppIcon.from(Prefs.appIcon).previewRes),
                 contentDescription = "DouDouTV 应用图标",
                 modifier = Modifier
                     .size(64.dp)
@@ -1034,73 +1087,130 @@ private fun AboutBlock(title: String, content: @Composable () -> Unit) {
 }
 
 /**
- * 通用选项弹窗：标题 + 一行一个档位 + 底部一句说明。
+ * 手机端统一选项弹层：从底部升起的单选清单。
  *
- * 选中即生效但弹窗不关（多档设置常连着调），退出走返回键或点弹窗外。
+ * 所有设置项共用这一套形态（标题 + 一行一个选项 + 右侧单选圆点），
+ * 选中态统一走动态品牌色：选中行铺一层品牌色底、文字换成品牌浅色、圆点描边与内点都取品牌色。
+ *
+ * 选中即生效但弹层不关（多档设置常连着调），退出走返回键或点弹层外。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> ChoiceDialog(
+private fun <T> ChoiceSheet(
     title: String,
     options: List<T>,
     label: (T) -> String,
     selected: T,
-    swatch: (@Composable (T) -> Unit)? = null,
-    hint: String?,
+    subtitle: String? = null,
+    hint: String? = null,
+    leading: (@Composable (T) -> Unit)? = null,
     onPick: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-            Column(
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = AppColors.Surface,
+        contentColor = AppColors.TextPrimary,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        dragHandle = {
+            Box(
                 Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 360.dp)
-                    .background(AppColors.Surface, Radius.Lg)
-                    .padding(18.dp),
+                    .padding(top = 10.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .size(width = 38.dp, height = 4.dp)
+                        .background(Color.White.copy(alpha = 0.22f), Radius.Pill)
+                )
+            }
+        }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.Brand
+            )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextTertiary,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = AppColors.Brand
-                )
                 options.forEach { option ->
                     val isCurrent = option == selected
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .clip(Radius.Sm)
                             .background(
-                                if (isCurrent) AppColors.Brand.copy(alpha = 0.16f) else AppColors.SurfaceHi,
-                                Radius.Sm
+                                if (isCurrent) AppColors.Brand.copy(alpha = 0.16f) else AppColors.SurfaceHi
                             )
                             .clickable { onPick(option) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        swatch?.invoke(option)
-                        Spacer(Modifier.width(12.dp))
+                        leading?.invoke(option)
+                        if (leading != null) Spacer(Modifier.width(12.dp))
                         Text(
                             label(option),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isCurrent) AppColors.Brand else AppColors.TextPrimary
+                            color = if (isCurrent) AppColors.BrandSoft else AppColors.TextPrimary
                         )
-                        if (isCurrent) {
-                            Text("当前", style = MaterialTheme.typography.labelSmall, color = AppColors.Brand)
-                        }
+                        Spacer(Modifier.width(10.dp))
+                        RadioDot(isCurrent)
                     }
                 }
-                if (hint != null) {
-                    Text(
-                        hint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.TextTertiary
-                    )
-                }
             }
+            if (hint != null) {
+                Text(
+                    hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextTertiary,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+/** 单选圆点：未选中是空心灰环，选中是品牌色描边 + 品牌色内点 */
+@Composable
+private fun RadioDot(selected: Boolean) {
+    Box(
+        Modifier
+            .size(19.dp)
+            .clip(CircleShape)
+            .border(
+                2.dp,
+                if (selected) AppColors.Brand else AppColors.TextTertiary,
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.Brand)
+            )
         }
     }
 }

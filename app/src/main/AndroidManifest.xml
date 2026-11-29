@@ -39,7 +39,26 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="fullSensor"
-            android:theme="@style/Theme.DouDouTv">
+            android:theme="@style/Theme.DouDouTv" />
+
+        <!--
+            桌面图标切换靠这两个「启动入口」实现：
+            系统不允许运行期改 application 的 icon，但允许启停某个组件入口。
+            两个 alias 都指向 MainActivity、只是图标不同，运行期启用一套、停用另一套，
+            桌面上的图标就换了。两个必须互斥，同时启用会出现两个图标。
+
+            清单里的初始状态就是产品默认：新版「绯色流光」启用、旧版「星夜灰猫」停用。
+            用户改过之后由 AppIconSwitcher 在启动时按 Prefs 对齐。
+        -->
+        <activity-alias
+            android:name=".LauncherNew"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:banner="@mipmap/tv_banner"
+            android:label="@string/app_name">
 
             <!-- 手机 / 平板入口 -->
             <intent-filter>
@@ -52,7 +71,28 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherCat"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_cat"
+            android:roundIcon="@mipmap/ic_launcher_cat_round"
+            android:banner="@mipmap/tv_banner_cat"
+            android:label="@string/app_name">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- 手机端播放器（触摸手势、横竖屏自适应） -->
         <activity

@@ -3,6 +3,8 @@ package com.chen.doudoutv
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.chen.doudoutv.core.AppIcon
+import com.chen.doudoutv.core.AppIconSwitcher
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.core.VideoCache
 import com.chen.doudoutv.data.db.AppDatabase
@@ -26,6 +28,9 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
         // 都在它的构造与 attachBaseContext 里就位，PlayerManager 全家桶直接可用。
         instance = this
         Prefs.init(this)
+        // 桌面图标：启动时按 Prefs 对齐一次系统里的入口启停状态
+        //（清数据、装新包后系统会回落到清单默认值，跟用户选的那套对不上）
+        AppIconSwitcher.sync(this, AppIcon.from(Prefs.appIcon))
         // 端口顺序是承重链（顺序反了 Nano 抢走 9978，壳代理请求全打到它拿 500）：
         // ① 先占 8964+9978（壳探测起点+兜底端口）；
         // ② 再启动 FongMi Nano（9978 被占自动退 9979），plain jar 爬虫地址由它处理；

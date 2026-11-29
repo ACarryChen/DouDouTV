@@ -22,7 +22,7 @@ data class ThemePalette(
 )
 
 /**
- * 5 套色板，第 0 套是默认态（NF红）。品牌色直接当按钮底色、文字纯黑，
+ * 6 套色板，第 0 套是默认态（NF红）。品牌色直接当按钮底色、文字纯黑，
  * 所以每套色阶最底档 lerp(brand, Black, 0.16) 都有黑字对比 ≥3.2 的亮度下限。
  * 红线：id=graphite 不改（改了存量设备会被 paletteFor 判残留回落默认板，用户看到「选的色没了」）。
  * 已裁掉的两套（鸢尾/霜青，AI 默认感、低饱和显脏）由 paletteFor 回落 NF红。
@@ -30,12 +30,13 @@ data class ThemePalette(
  */
 val ThemePalettes: List<ThemePalette> = listOf(
     ThemePalette("graphite", "NF红", Color(0xFFD93D44), Color(0xFFDE7A7F)),
-    ThemePalette("celadon", "青瓷", Color(0xFF1CA193), Color(0xFF2FD0BF)),
-    ThemePalette("copper", "赤铜", Color(0xFFBF834D), Color(0xFFCCA582)),
-    ThemePalette("rouge", "胭脂", Color(0xFFD66F90), Color(0xFFE1A6B9)),
+    ThemePalette("celadon", "青 瓷", Color(0xFF1CA193), Color(0xFF2FD0BF)),
+    ThemePalette("copper", "赤 铜", Color(0xFFBF834D), Color(0xFFCCA582)),
+    ThemePalette("rouge", "胭 脂", Color(0xFFD66F90), Color(0xFFE1A6B9)),
     // id 仍是 bamboo：存储键一改，已经选中这套的设备就被 paletteFor 判成旧版本残留、
     // 回落默认色板 —— 用户看到的结果是「我选的色自己没了」。改名字不动键。
-    ThemePalette("bamboo", "Plex 橙", Color(0xFFDF813A), Color(0xFFE2A679))
+    ThemePalette("bamboo", "Plex橙", Color(0xFFDF813A), Color(0xFFE2A679)),
+    ThemePalette("violet", "紫罗兰", Color(0xFF7C3AED), Color(0xFFA67DEC))
 )
 
 val DefaultPalette: ThemePalette = ThemePalettes.first()

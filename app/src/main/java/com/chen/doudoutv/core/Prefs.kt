@@ -32,6 +32,7 @@ object Prefs {
     private const val KEY_HIDDEN_LINES = "hidden_tvbox_lines"
     private const val KEY_NAV_TAB_ORDER = "tv_nav_tab_order"
     private const val KEY_NAV_TAB_HIDDEN = "tv_nav_tab_hidden"
+    private const val KEY_APP_ICON = "app_icon"
 
     /** 缩略图尺寸三档 */
     enum class PosterSize(val mobileDp: Int, val tvDp: Int) {
@@ -138,6 +139,17 @@ object Prefs {
             sp = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         }
     }
+
+    /**
+     * 桌面图标方案（[AppIcon] 的 id）。默认新版「绯色流光」。
+     *
+     * 存的是 id 字符串而不是枚举名：枚举改名不该让老设备的选择失效。
+     */
+    var appIcon: String
+        get() = sp.getString(KEY_APP_ICON, AppIcon.NEW.id).orEmpty()
+        set(value) {
+            sp.edit().putString(KEY_APP_ICON, value).apply()
+        }
 
     /**
      * 「自动跳过片头」全局开关。默认开。

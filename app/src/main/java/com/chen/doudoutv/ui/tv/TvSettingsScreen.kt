@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -67,6 +69,7 @@ import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,6 +80,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chen.doudoutv.core.AppCache
+import com.chen.doudoutv.core.AppIcon
+import com.chen.doudoutv.core.AppIconSwitcher
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.core.VideoCache
 import com.chen.doudoutv.data.model.SourceKind
@@ -167,6 +172,8 @@ fun TvSettingsScreen(
     var videoTier by remember { mutableStateOf(Prefs.videoCacheTier) }
     var videoCache by remember { mutableStateOf(0L) }
     var skipIntro by remember { mutableStateOf(Prefs.skipIntroEnabled) }
+    // 桌面图标：同上，写 Prefs 不触发重组
+    var appIcon by remember { mutableStateOf(AppIcon.from(Prefs.appIcon)) }
 
     // 档位收进弹窗：记住开的是哪一组，以及是哪一行叫出来的（关掉后焦点要还给那一行）
     var choice by remember { mutableStateOf<Pair<SettingChoice, FocusRequester>?>(null) }
@@ -174,6 +181,7 @@ fun TvSettingsScreen(
     val motionFocus = remember { FocusRequester() }
     val themeFocus = remember { FocusRequester() }
     val modeFocus = remember { FocusRequester() }
+    val iconFocus = remember { FocusRequester() }
 
     // 侧栏 master-detail：selected 是当前预览/展开的分组；railFocus 是左栏六颗入口；
     // paneFirstFocus 是右栏第一颗可聚焦元件（信息组没有可聚焦行，落在可滚动的容器上）。
@@ -428,6 +436,13 @@ fun TvSettingsScreen(
                                     focusRequester = modeFocus,
                                     value = if (AppColors.lightOn()) "浅色" else "暗色",
                                     onClick = { choice = SettingChoice.ThemeMode to modeFocus }
+                                )
+                                TvSettingRow(
+                                    title = "应用图标",
+                                    hint = "切换桌面图标样式，重启后生效",
+                                    focusRequester = iconFocus,
+                                    value = appIcon.label,
+                                    onClick = { choice = SettingChoice.AppIcon to iconFocus }
                                 )
                             }
 
@@ -698,6 +713,33 @@ fun TvSettingsScreen(
                     onPick = { Prefs.playerKernel = it; playerKernel = it },
                     onDismiss = dismiss
                 )
+
+                // 应用图标：切桌面入口图标，桌面自身缓存，改完要重启才看得到
+                SettingChoice.AppIcon -> TvChoiceDialog(
+                    title = "应用图标",
+                    options = AppIcon.entries.toList(),
+                    label = { it.label },
+                    selected = appIcon,
+                    dot = null,
+                    hint = "切换后重启应用生效。",
+                    preview = { icon ->
+                        Image(
+                            painter = painterResource(icon.previewRes),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                    },
+                    onPick = { picked ->
+                        if (picked != appIcon) {
+                            appIcon = picked
+                            Prefs.appIcon = picked.id
+                            AppIconSwitcher.apply(ctx, picked)
+                        }
+                    },
+                    onDismiss = dismiss
+                )
             }
         }
         }
@@ -733,6 +775,7 @@ private fun <T> TvChoiceDialog(
     selected: T,
     dot: ((T) -> Color)?,
     hint: String?,
+    preview: (@Composable (T) -> Unit)? = null,
     onPick: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -756,7 +799,11 @@ private fun <T> TvChoiceDialog(
             // 名字里带拉丁文（NF红 / Plex 橙）比纯中文宽，一行 7 颗会把名字截断。
             val compact = maxWidth < 700.dp
             val dialogWidth = if (compact) maxWidth - 40.dp else (maxWidth * 0.5f).coerceIn(520.dp, 860.dp)
-            val perRow = if (dot != null) (if (compact) 3 else 4) else (if (compact) 2 else 3)
+            val perRow = when {
+                preview != null -> 2
+                dot != null -> if (compact) 3 else 4
+                else -> if (compact) 2 else 3
+            }
             Column(
                 Modifier
                     .width(dialogWidth)
@@ -791,6 +838,7 @@ private fun <T> TvChoiceDialog(
                                 text = label(option),
                                 selected = option == selected,
                                 dot = dot?.invoke(option),
+                                preview = preview?.let { p -> { p(option) } },
                                 modifier = Modifier
                                     .weight(1f)
                                     .then(if (i == focusIndex) Modifier.focusRequester(firstFocus) else Modifier),
@@ -809,20 +857,21 @@ private fun <T> TvChoiceDialog(
     }
 }
 
-/** 弹窗里的一颗档位：焦点态白边 + 放大，选中态品牌描边 + 打勾；色板档带色点 */
+/** 弹窗里的一颗档位：焦点态白边 + 放大，选中态品牌描边 + 打勾；色板档带色点，图标档带预览图 */
 @Composable
 private fun TvChoiceOption(
     text: String,
     selected: Boolean,
     dot: Color?,
     modifier: Modifier = Modifier,
+    preview: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Column(
         modifier
-            .height(if (dot != null) 84.dp else 52.dp)
+            .height(if (dot != null || preview != null) 84.dp else 52.dp)
             .clip(Radius.Md)
             .background(
                 when {
@@ -844,7 +893,29 @@ private fun TvChoiceOption(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        if (dot != null) {
+        if (preview != null) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .then(
+                        if (selected) Modifier.border(2.dp, AppColors.Brand, RoundedCornerShape(9.dp))
+                        else Modifier
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                preview()
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (focused || selected) TvText.Title else TvText.Body,
+                fontWeight = if (focused || selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else if (dot != null) {
             Box(
                 Modifier
                     .size(32.dp)
