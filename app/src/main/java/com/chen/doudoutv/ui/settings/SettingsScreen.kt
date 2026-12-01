@@ -1,5 +1,7 @@
 package com.chen.doudoutv.ui.settings
 
+import com.chen.doudoutv.BuildConfig
+
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
