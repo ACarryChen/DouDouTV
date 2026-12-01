@@ -3,6 +3,13 @@
 版本号遵循 `主.次.修`；每次对外发版的改动记在这里，内部提交信息不记。
 发版步骤见 [README.md](README.md) 的「发版纪律」。
 
+## 1.0.5
+
+### 播放与来源
+
+- **修复 TVBox 代理播放 0KB / 转圈**：`do=hxq` 等代理请求原来只遍历爬虫实例的 `proxy()`，全部返回 null 后回落壳 `proxyInvoke` 只回 3 字节 "200"，播放器当 m3u8 解析失败。对照 FongMi 源码，补上 jar 内静态类 `com.github.catvod.spider.Proxy.proxy(Map)` 的分发路径（recent 优先 + 遍历全部），并兼容 `[code, mime, InputStream, headers]` 与旧壳 `[body, headers, code]` 两种响应契约，同时把 HTTP 请求头并入 params。
+- **手机端继续观看按来源聚合**：同源不同线路的追看记录原来被线路过滤拆成多份，现在和 TV 端 NfHomeScreen 保持一致，只按 `sourceId` 过滤，换线路看到的追看历史合并显示。
+
 ## 1.0.4
 
 ### 播放与来源

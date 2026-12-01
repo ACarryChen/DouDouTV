@@ -45,8 +45,8 @@ android {
         // media3 1.11 起 gradle 侧要求 minSdk 24（随 FongMi 对齐，P0-① 已批）
         minSdk = 24
         targetSdk = 28
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
 
         vectorDrawables { useSupportLibrary = true }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
