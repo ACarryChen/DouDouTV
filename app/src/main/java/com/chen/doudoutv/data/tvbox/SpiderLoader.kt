@@ -59,6 +59,14 @@ object SpiderLoader {
 
     private val instances = ConcurrentHashMap<String, SpiderProxy>()
 
+    /** 最近一次取实例的 jar key：对齐 FongMi JarLoader.recent，静态 Proxy 分发优先问它 */
+    @Volatile
+    private var recentLoaderKey: String? = null
+
+    /** key → jar 内静态 com.github.catvod.spider.Proxy.proxy(Map)；取不到的记入 missing，避免每个代理请求重复反射 */
+    private val staticProxies = ConcurrentHashMap<String, java.lang.reflect.Method>()
+    private val staticProxyMissing = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
     /** key → jar 路径 */
     private val jars = ConcurrentHashMap<String, String>()
 
@@ -265,14 +273,43 @@ object SpiderLoader {
         LocalProxyServer.bind { params -> invokeProxyInvoke(initClazz, params) }
     }
 
-    /** 本地代理分发桥：遍历已加载的爬虫实例，谁认领这个请求（do=xx）谁处理；
-     *  全部返回 null 才回落壳 native invoker。对齐 FongMi JarLoader.tryOthers 语义。 */
+    /**
+     * 本地代理分发桥，对齐 FongMi `BaseLoader.proxy` / `JarLoader.proxy`：
+     *  1. 先问每个 jar 里的**静态类** `com.github.catvod.spider.Proxy.proxy(Map)` —— do=hxq 这类请求
+     *     的真正处理者在这里（recent 优先，再遍历其余，即 FongMi 的 tryOthers）；
+     *  2. 静态 Proxy 未认领，再兜底遍历已加载爬虫实例的 proxy/proxyLocal；
+     *  3. 全都 null 才回落壳 native invoker（它只会回 3 字节 "200"，播放器当 m3u8 解析必失败）。
+     */
     fun proxyDispatch(params: Map<String, String>): Array<Any?>? {
-        for (proxy in instances.values) {
-            val result = proxy.proxy(params) ?: continue
+        val ordered = ArrayList<String>(loaders.size)
+        recentLoaderKey?.takeIf { loaders.containsKey(it) }?.let { ordered += it }
+        loaders.keys.forEach { if (it != recentLoaderKey) ordered += it }
+        for (key in ordered) {
+            val loader = loaders[key] ?: continue
+            val method = staticProxyMethod(key, loader) ?: continue
+            val result = timedClass {
+                runCatching { method.invoke(null, params) as? Array<Any?> }.getOrNull()
+            } ?: continue
             if (result.isNotEmpty() && result[0] != null) return result
         }
+        for ((_, proxy) in instances) {
+            proxy.proxy(params)?.takeIf { it.isNotEmpty() && it[0] != null }?.let { return it }
+        }
         return null
+    }
+
+    /** 取 jar 内静态 `com.github.catvod.spider.Proxy.proxy(Map)` 并按 loader key 缓存 */
+    private fun staticProxyMethod(key: String, loader: ClassLoader): java.lang.reflect.Method? {
+        staticProxies[key]?.let { return it }
+        if (staticProxyMissing.contains(key)) return null
+        val clazz = timedClass { loader.loadClass("com.github.catvod.spider.Proxy") }
+        val method = clazz?.let { runCatching { it.getMethod("proxy", java.util.Map::class.java) }.getOrNull() }
+        if (method == null) {
+            staticProxyMissing.add(key)
+            return null
+        }
+        staticProxies[key] = method
+        return method
     }
 
     /**
@@ -637,6 +674,8 @@ object SpiderLoader {
     }.getOrDefault(false)
 
     fun getSpider(loaderKey: String, api: String, ext: Any?): SpiderProxy? {
+        // 对齐 FongMi setRecent：本地代理请求优先交给这个 jar 的静态 Proxy 处理
+        recentLoaderKey = loaderKey
         val cacheKey = "$loaderKey:$api"
         instances[cacheKey]?.let { return it }
 
@@ -791,7 +830,7 @@ object SpiderLoader {
  *   String playerContent(String, String, List<String>)
  *   String searchContent(String, boolean)
  */
-class SpiderProxy(private val clazz: Class<*>, private val instance: Any) {
+class SpiderProxy(internal val clazz: Class<*>, private val instance: Any) {
 
     companion object {
         private const val TAG = "SpiderProxy"
@@ -865,9 +904,29 @@ class SpiderProxy(private val clazz: Class<*>, private val instance: Any) {
             .invoke(instance, key, quick) as String
     }
 
-    /** 爬虫实例的 proxy(Map)：plain jar 爬虫（不经过壳 native）的本地代理请求只有实例方法能处理。
-     *  返回 Object[]（同壳 proxyInvoke 契约：body/headers/code）；无人认领或异常返回 null 由上层回落。 */
+    /**
+     * 爬虫实例的本地代理处理。两种契约都要兜住（对齐 FongMi Server 分发）：
+     *  1. proxy(Map) 返回 Object[]（壳契约：body/headers/code）—— 基类 Spider.proxy 包 proxyLocal 时是这个；
+     *  2. proxy(Map) / proxyLocal(Map) 返回 String —— 大量 plain jar 爬虫直接返回正文（m3u8/视频流 URL），
+     *     之前硬转换 as? Array<Any?> 把 String 静默丢成 null → 无人认领 → 回落壳 → 壳返回 "200" 3 字节
+     *     → 播放器当 m3u8 解析失败，0KB 无限转圈（do=hxq 实测）。
+     * String 结果统一包成 [body, "text/plain"]；两类方法都试过仍无结果才算无人认领。
+     */
     fun proxy(params: Map<String, String>): Array<Any?>? = timedCall {
-        clazz.getMethod("proxy", java.util.Map::class.java).invoke(instance, params) as? Array<Any?>
+        val raw = runCatching {
+            clazz.getMethod("proxy", java.util.Map::class.java).invoke(instance, params)
+        }.getOrElse { e1 ->
+            runCatching {
+                clazz.getMethod("proxyLocal", java.util.Map::class.java).invoke(instance, params)
+            }.getOrElse { null }
+        }
+        when {
+            raw == null -> null
+            raw is Array<*> -> {
+                @Suppress("UNCHECKED_CAST")
+                (raw as Array<Any?>).takeIf { it.isNotEmpty() && it[0] != null }
+            }
+            else -> arrayOf<Any?>(raw.toString(), "text/plain")
+        }
     }
 }

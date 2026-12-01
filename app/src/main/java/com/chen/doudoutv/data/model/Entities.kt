@@ -64,6 +64,15 @@ data class MediaEntity(
     val backdropUrl: String = "",
     /** 刮削的艺术字标题（Emby Logo 图），为空时界面回落到纯文字标题 */
     val logoUrl: String = "",
+
+    // ---- TMDB 刮削独立存储：不覆盖源站直链 ----
+    // posterUrl / backdropUrl 永远保留源站原始值（国内 CDN 可达性高）；
+    // scrapedPosterUrl / scrapedBackdropUrl 存刮削来的 image.tmdb.org 高清图。
+    // 这样分类页网格能走「TMDB → 源站」降级链，不会因为自动刮削覆盖源站图
+    // 导致 DNS 污染时全掉渐变占位。首页继续观看卡 / 轮播图一直用单独的 artOverrides Map，
+    // 两边互不受影响。
+    val scrapedPosterUrl: String = "",
+    val scrapedBackdropUrl: String = "",
     val rating: Double = 0.0,
     val genres: String = "",
     val durationMs: Long = 0L,

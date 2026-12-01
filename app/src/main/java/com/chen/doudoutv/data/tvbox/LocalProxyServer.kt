@@ -102,6 +102,8 @@ internal object LocalProxyServer {
             }
             skipBody(input, head)
             val params = parseQuery(target.substringAfter('?', ""))
+            // 对齐 FongMi Proxy.doResponse：HTTP 头也并入 params，spider 常从里面取 referer/user-agent
+            params.putAll(parseHeaders(head))
 
             // 壳用 /proxy?do=ck 探测本地代理是否可用，只认响应体 "ok"（对照 OK影视 的 9978 实测）。
             // 这个检查发生在 native 初始化期间，那时壳的 proxyInvoke 还不能调（loader 为 null 会 JNI abort），
@@ -114,14 +116,10 @@ internal object LocalProxyServer {
                 return
             }
 
-            // 分发桥：先问自家 SpiderLoader 里已加载的爬虫实例（plain jar 爬虫如韩小圈的
-            // do=hxq 只有实例 proxy() 能处理，壳 native 的 proxyInvoke 找不到它们）；
+            // 分发桥：先问自家 SpiderLoader（jar 静态 Proxy + 实例 proxy），
             // 没人认领再回落壳 invoker（壳包的 do 两者都认）。
             SpiderLoader.proxyDispatch(params)?.let { result ->
-                val body = toBytes(result.getOrNull(0))
-                val headers = toStringMap(result.getOrNull(1))
-                val code = (result.getOrNull(2) as? Number)?.toInt() ?: 200
-                respond(client, code, "OK", body, headers)
+                respondProxyResult(client, result)
                 return
             }
 
@@ -131,15 +129,60 @@ internal object LocalProxyServer {
                 respond(client, 200, "OK", ByteArray(0), emptyMap())
                 return
             }
-            val body = toBytes(result.getOrNull(0))
-            val headers = toStringMap(result.getOrNull(1))
-            val code = (result.getOrNull(2) as? Number)?.toInt() ?: 200
-            respond(client, code, "OK", body, headers)
+            respondProxyResult(client, result)
         } catch (e: Exception) {
             Log.w(TAG, "处理请求失败：${e.javaClass.simpleName}: ${e.message}")
         } finally {
             runCatching { client.close() }
         }
+    }
+
+    /**
+     * 代理结果两种契约都要兜住，按 result[0] 是否为数字区分：
+     *  1. FongMi / jar 静态 Proxy 契约：[code: Int, mime: String, InputStream|ByteArray|String, headers: Map]；
+     *  2. 壳 proxyInvoke 旧契约：[body: ByteArray|String, headers: Map, code: Int]。
+     */
+    private fun respondProxyResult(client: Socket, result: Array<Any?>) {
+        val code: Int
+        val body: ByteArray
+        val headers: MutableMap<String, String>
+        if (result.isNotEmpty() && result[0] is Number && result.size >= 3) {
+            code = (result[0] as Number).toInt()
+            body = readAll(result[2])
+            headers = toStringMap(result.getOrNull(3)).toMutableMap()
+            (result[1] as? String)?.takeIf { it.isNotBlank() }?.let { mime ->
+                if (headers.keys.none { it.equals("Content-Type", true) }) headers["Content-Type"] = mime
+            }
+        } else {
+            body = toBytes(result.getOrNull(0))
+            headers = toStringMap(result.getOrNull(1)).toMutableMap()
+            code = (result.getOrNull(2) as? Number)?.toInt() ?: 200
+        }
+        respond(client, code, "OK", body, headers)
+    }
+
+    /** 代理正文可能是 byte[] / String / InputStream（静态 Proxy 契约），统一读成字节 */
+    private fun readAll(value: Any?): ByteArray = when (value) {
+        null -> ByteArray(0)
+        is ByteArray -> value
+        is String -> value.toByteArray()
+        is InputStream -> runCatching { value.use { it.readBytes() } }.getOrElse {
+            Log.w(TAG, "读取代理流失败：${it.javaClass.simpleName}: ${it.message}")
+            ByteArray(0)
+        }
+        else -> value.toString().toByteArray()
+    }
+
+    /** 解析 HTTP 请求头（键统一小写，对齐 NanoHTTPD 的 getHeaders） */
+    private fun parseHeaders(head: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line in head.lineSequence().drop(1)) {
+            if (line.isBlank()) break
+            val idx = line.indexOf(':')
+            if (idx <= 0) continue
+            out[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+        }
+        return out
     }
 
     /** 读到空行结束，返回整个头部文本；超长直接返回 null */
@@ -174,8 +217,8 @@ internal object LocalProxyServer {
         }
     }
 
-    private fun parseQuery(query: String): Map<String, String> {
-        if (query.isBlank()) return emptyMap()
+    private fun parseQuery(query: String): MutableMap<String, String> {
+        if (query.isBlank()) return LinkedHashMap()
         val out = LinkedHashMap<String, String>()
         for (pair in query.split('&')) {
             if (pair.isEmpty()) continue

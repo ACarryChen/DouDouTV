@@ -100,6 +100,14 @@ fun NfBrowseScreen(
     // Emby 题材 chip 优先用服务端 /Genres 清单（跟库内容相关、完整）；拉到空时回退本地频次聚合
     val serverGenres = selectedSource?.id?.let { vm.embyGenres(it) }.orEmpty()
     LaunchedEffect(selectedSource?.id) { selectedSource?.id?.let { vm.ensureEmbyGenres(it) } }
+
+    // === P1-2：Emby 倒排索引在 library / serverGenres 变时重建一次 ===
+    // 桶 key 口径与 nfLocalCategories 完全同源（libraryName → kind → genre）。
+    // 只有 Emby 源才有本地分类需求，TVBox 走在线分页不碰这条。
+    LaunchedEffect(if (!isTvBox) localItems else null, serverGenres, selectedSource?.id) {
+        if (!isTvBox) vm.refreshCategoryBuckets(library, serverGenres)
+    }
+
     val localCats = remember(localItems, serverGenres) { nfLocalCategories(localItems, serverGenres) }
 
     val safeOnlineIdx = onlineIdx.coerceIn(0, (onlineCats.size - 1).coerceAtLeast(0))
@@ -174,9 +182,12 @@ fun NfBrowseScreen(
     // 不出现「没人持焦、按一下才亮」（规范 R6/R7）
     val sitePicked = vm.homeSiteKey != null
     val onlineItems = if (isTvBox && sitePicked) vm.browseItems(currentTypeId.orEmpty(), extend) else emptyList()
-    val localShown = if (!isTvBox) localCats.getOrNull(safeLocalIdx)?.let { cat ->
-        applyLocalFilters(localItems.filter(cat.matches), extend)
-    } ?: emptyList() else emptyList()
+    val localCategory = if (!isTvBox) localCats.getOrNull(safeLocalIdx) else null
+    // === P1-2：Emby 换分类 → bucketOf(name) O(1)，不再每次 filterForHome 后重扫整库 ===
+    val localShown = if (!isTvBox) {
+        val bucket = vm.bucketOf(localCategory?.name ?: "")
+        applyLocalFilters(bucket, extend)
+    } else emptyList()
     // 批量刮削：已刮标记（网格角标）、确认弹窗、批次进度（与经典版分类页同一套组件）
     val scrapeUi = rememberBatchScrapeUiState(vm)
     /** 当前分类已加载的条目：刮削按钮和角标都只认这一份 */

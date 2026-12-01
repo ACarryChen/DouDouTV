@@ -1066,7 +1066,8 @@ fun DetailScreen(
                             showMoreMenu = true
                         },
                         modifier = Modifier
-                            .size(40.dp)
+                            .width(34.dp)
+                            .height(40.dp)
                             .clip(Radius.Md)
                             .background(Brush.verticalGradient(DetailGlassStops))
                             .border(1.dp, DetailGlassEdge, Radius.Md)
@@ -1074,6 +1075,7 @@ fun DetailScreen(
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "更多",
+                            modifier = Modifier.size(20.dp),
                             tint = Color.White
                         )
                     }

@@ -30,7 +30,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.chen.doudoutv.data.model.MediaEntity
 import com.chen.doudoutv.data.model.MediaKind
 import com.chen.doudoutv.data.tmdb.TmdbClient
@@ -198,22 +201,25 @@ fun NfHomeScreen(
 
     val listState = ReturnSpot.listState(NfHomeKey, precompose = PrecomposeWindow.Tv)
     val scope = rememberCoroutineScope()
-    // 轮播进度按 50ms 推进而不是逐帧：列表滚动中不推进，否则滚到一半整屏换图，
-    // 看起来就是「屏幕刷新了一下」（与旧首页同一套时间账）
-    LaunchedEffect(heroItems.size) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val carouselElapsedMs = remember { LongArray(1) }
+    // 轮播进度按 50ms 推进而不是逐帧：列表滚动中不推进，页面退到后台也暂停。
+    LaunchedEffect(heroItems.size, lifecycleOwner) {
         if (heroItems.size > 1) {
-            var elapsedMs = 0L
-            while (true) {
-                delay(50L)
-                if (listState.isScrollInProgress) continue
-                elapsedMs += 50L
-                heroProgress.floatValue = (elapsedMs / (HERO_DWELL_SECONDS * 1000f)).coerceIn(0f, 1f)
-                if (heroProgress.floatValue >= 1f) {
-                    heroIndex = (heroIndex + 1) % heroItems.size
-                    elapsedMs = 0L
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(50L)
+                    if (listState.isScrollInProgress) continue
+                    carouselElapsedMs[0] += 50L
+                    heroProgress.floatValue = (carouselElapsedMs[0] / (HERO_DWELL_SECONDS * 1000f)).coerceIn(0f, 1f)
+                    if (heroProgress.floatValue >= 1f) {
+                        heroIndex = (heroIndex + 1) % heroItems.size
+                        carouselElapsedMs[0] = 0L
+                    }
                 }
             }
         } else {
+            carouselElapsedMs[0] = 0L
             heroProgress.floatValue = 0f
         }
     }

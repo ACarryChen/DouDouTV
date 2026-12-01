@@ -3,6 +3,8 @@ package com.chen.doudoutv
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 import com.chen.doudoutv.core.AppIcon
 import com.chen.doudoutv.core.AppIconSwitcher
 import com.chen.doudoutv.core.Prefs
@@ -85,17 +87,23 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
      * [PicHeaderInterceptor] 负责拆 TVBox 海报直链末尾的 @Referer= / @User-Agent= 后缀，
      * 否则豆瓣图床会把整串当路径并返回 418（表现为大量卡片没有封面）。
      *
-     * 图片加载一律走系统默认网络栈，不注入 [TmdbIpStore.tmdbDns]：注入版让
-     * 缩略图也经过 TMDB IP 池，源站缩略图反而加载不出来（已撤回）。
-     * TMDB 域名的 DNS 污染只在刮削客户端（TmdbClient）侧解决。
+     * TmdbIpStore.tmdbDns（精细路由）让 image.tmdb.org 走每日刷新的 IP 池：
+     * 国内 DNS 污染下直连 TMDB 域名经常失败，刮削图（分类页、继续观看卡）会先请求
+     * image.tmdb.org → 被墙 → 回落到源站直链，多等几百毫秒。
+     * 注入精细路由 Dns 后，Coil 只有 TMDB 域名走 IP 池，非 TMDB（豆瓣图床等）
+     * 透传系统 DNS，不会误伤源站缩略图。
      */
     override fun newImageLoader(): ImageLoader {
         // TV 端低端 GPU 大面积 alpha 混合吃不消：一屏海报同时做 220ms 淡入，
         // 每帧都要重画整屏卡片，实测掉帧里「Slow issue draw commands」占一半。
         // TV 直接出图，手机端保留淡入过渡。
-        val builder = ImageLoader.Builder(this).crossfade(!isTelevision())
-        return builder
+        val client = OkHttpClient.Builder()
+            .dns(TmdbIpStore.tmdbDns)
+            .build()
+        return ImageLoader.Builder(this)
+            .crossfade(!isTelevision())
             .components { add(PicHeaderInterceptor()) }
+            .okHttpClient(client)
             .build()
     }
 

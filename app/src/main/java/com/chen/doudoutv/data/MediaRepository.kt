@@ -966,14 +966,21 @@ class MediaRepository(private val context: Context) {
                         scrapedAt = now
                     )
                 } else {
+                    // === 自动刮削走独立字段：scrapedPosterUrl / scrapedBackdropUrl ===
+                    // posterUrl 永远保留源站直链（国内 CDN 可达性高），
+                    // 刮削来的 image.tmdb.org 高清图存进 scraped* 字段。
+                    // 分类页网格 → TMDB 优先，失败回落 posterUrl / backdropUrl（源站），
+                    // 再失败才画渐变占位。首页继续观看 / 轮播图继续用 artOverrides Map。
                     mediaDao.updateScrapedMeta(
                         id = original.id,
-                        posterUrl = result.posterUrl,
-                        backdropUrl = result.backdropUrl,
-                        logoUrl = result.logoUrl,
-                        overview = result.overview,
-                        genres = result.genres,
-                        rating = result.rating,
+                        posterUrl = original.posterUrl,   // 保留源站直链，不覆盖
+                        backdropUrl = original.backdropUrl,
+                        logoUrl = result.logoUrl.ifBlank { original.logoUrl },
+                        scrapedPosterUrl = result.posterUrl,
+                        scrapedBackdropUrl = result.backdropUrl,
+                        overview = result.overview.ifBlank { original.overview },
+                        genres = result.genres.ifBlank { original.genres },
+                        rating = result.rating.takeIf { it > 0 } ?: original.rating,
                         scrapedAt = now
                     )
                 }

@@ -221,13 +221,11 @@
                     android:textColor="#BFFFFFFF"
                     android:visibility="gone" />
 
-                <!-- 最右：全屏切换，方框图标 -->
-                <ImageView
-                    android:id="@+id/doudou_orientation"
-                    style="@style/PlayerIcon"
-                    android:layout_marginEnd="0dp"
-                    android:contentDescription="全屏切换"
-                    android:src="@drawable/doudou_ic_fullscreen" />
+                <!-- 画面比例跟随左侧功能按钮，窄屏时一起横向滚动 -->
+                <TextView
+                    android:id="@+id/doudou_aspect"
+                    style="@style/PlayerPill"
+                    android:text="适应" />
 
                 <!-- 以下 id 只作为 Media3 内部绑定的占位，不参与布局 -->
                 <ImageButton
@@ -310,11 +308,14 @@
             </LinearLayout>
         </HorizontalScrollView>
 
-        <TextView
-            android:id="@+id/doudou_aspect"
-            style="@style/PlayerPill"
+        <!-- 全屏/小屏切换固定在最右侧，不随左侧按钮滚动 -->
+        <ImageView
+            android:id="@+id/doudou_orientation"
+            style="@style/PlayerIcon"
             android:layout_marginStart="8dp"
-            android:text="适应" />
+            android:layout_marginEnd="0dp"
+            android:contentDescription="全屏切换"
+            android:src="@drawable/doudou_ic_fullscreen" />
         </LinearLayout>
     </LinearLayout>
 </merge>

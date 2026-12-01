@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chen.doudoutv.data.tvbox.TvBoxClient
 import com.chen.doudoutv.ui.LibraryViewModel
+import com.chen.doudoutv.ui.PrecomposeWindow
+import com.chen.doudoutv.ui.ReturnSpot
+import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
 import kotlinx.coroutines.launch
 
@@ -60,6 +63,10 @@ fun CategoryListScreen(
     var items by remember { mutableStateOf<List<TvBoxClient.Vod>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // 返回详情页再重建时，LazyColumn 要站在离开时的位置，而不是每回都从顶部开始：
+    // 同一个 sourceId + siteKey + typeId 三元组共用一份 ReturnSpot 记录，切到别的分类又切回来也保持
+    val scrollKey = "phone_cat_${sourceId}_${siteKey}_${typeId}"
+    val scrollState = ReturnSpot.listState(scrollKey, precompose = PrecomposeWindow.Phone)
 
     LaunchedEffect(sourceId, siteKey, typeId) {
         val (list, _) = vm.tvBoxCategory(sourceId, siteKey, typeId)
@@ -149,6 +156,7 @@ fun CategoryListScreen(
                 val list = current ?: return@Column
                 val stableList = remember(list) { list }  // 锁定列表引用，避免 LazyColumn measure 期间引用变
                 LazyColumn(
+                    state = scrollState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)
                 ) {

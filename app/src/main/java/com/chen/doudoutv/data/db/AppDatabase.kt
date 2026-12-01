@@ -12,7 +12,7 @@ import com.chen.doudoutv.data.model.SourceEntity
 
 @Database(
     entities = [SourceEntity::class, MediaEntity::class, HotTitleEntity::class, ScrapedMetaEntity::class],
-    version = 14,
+    version = 15,
     // schema 落档到 app/schemas/：以后加索引之类的改动能用 Room 的自动迁移，
     // 也能拿历史 JSON 对比出漏写的迁移
     exportSchema = true
@@ -111,6 +111,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v14 → v15：新增 scrapedPosterUrl / scrapedBackdropUrl（TMDB 刮削独立存储）。
+         * 自动刮削以前直接覆盖 posterUrl，把源站直链替换成 image.tmdb.org 直链，
+         * 分类页网格一屏几十张全挂 DNS 污染 → 大量渐变占位。
+         * 新列专门存刮削来的高清图，posterUrl 永远保留源站原始值，
+         * 分类页走「TMDB → 源站」降级链，首页继续观看 / 轮播图继续用 artOverrides Map，
+         * 两边互不干扰。ADD COLUMN 增量迁移，老数据默认空串。
+         *
+         * 顺带回填：老条目里 scrapedPosterUrl 空但 posterUrl 是 TMDB host 的，
+         * 把 posterUrl 挪到 scrapedPosterUrl、posterUrl 清空 —— 这样分类页网格
+         * 用 scrapedPosterUrl 走降级链，会回落 posterUrl（空）→ 再回落 backdropUrl（源站）。
+         */
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media ADD COLUMN scrapedPosterUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE media ADD COLUMN scrapedBackdropUrl TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE media SET scrapedPosterUrl = posterUrl, posterUrl = '' " +
+                        "WHERE posterUrl LIKE '%image.tmdb.org%' " +
+                        "OR posterUrl LIKE '%images.tmdb.org%'"
+                )
+                db.execSQL(
+                    "UPDATE media SET scrapedBackdropUrl = backdropUrl, backdropUrl = '' " +
+                        "WHERE backdropUrl LIKE '%image.tmdb.org%' " +
+                        "OR backdropUrl LIKE '%images.tmdb.org%'"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -184,7 +213,7 @@ abstract class AppDatabase : RoomDatabase() {
                     .addMigrations(
                         MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                         MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
+                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
                     )
                     // 这里刻意不调 fallbackToDestructiveMigration()：
                     // 它会在「漏写某段迁移」时静默整库重建，观看进度和收藏全丢且没有任何迹象，

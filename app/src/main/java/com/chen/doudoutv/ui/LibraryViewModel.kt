@@ -720,6 +720,67 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         return filtered
     }
 
+    // ---------- P1-2：Emby 本地分类倒排索引 ----------
+
+    /**
+     * 按「分类 chip 名字 → 条目列表」分桶。
+     * library StateFlow 更新时重建一次，换分类时 O(1) 读桶，
+     * 消掉原来 `localShown = localItems.filter(cat.matches)` 每次 O(n) 重扫。
+     *
+     * key 口径与 [nfLocalCategories] 同源：
+     *   "全部" → 整份 filtered
+     *   libraryName → 该库名下条目
+     *   kind="电影" / kind="剧集" → 按类型
+     *   genre tag → 含该题材的条目
+     *
+     * TVBox 不走这条（在线分页），Emby 源每次换分类都受益。
+     */
+    private var _categoryBuckets: Map<String, List<MediaEntity>> = emptyMap()
+    private var _categoryBucketsSignature = ""
+
+    fun refreshCategoryBuckets(library: List<MediaEntity>, serverGenres: List<String> = emptyList()) {
+        val items = filterForHome(library)
+        // signature 变了才重建，避免重组时被反复调
+        val sig = "${items.size}|${serverGenres.size}|${items.firstOrNull()?.id}"
+        if (sig == _categoryBucketsSignature) return
+        _categoryBucketsSignature = sig
+
+        val out = mutableMapOf<String, List<MediaEntity>>()
+        out["全部"] = items
+
+        val withLibrary = items.filter { it.libraryName.isNotBlank() }
+        if (withLibrary.isNotEmpty()) {
+            withLibrary.groupBy { it.libraryName }.forEach { (name, list) -> out[name] = list }
+            _categoryBuckets = out
+            return
+        }
+
+        val movieCount = items.count { it.kind == com.chen.doudoutv.data.model.MediaKind.MOVIE }
+        val seriesCount = items.size - movieCount
+        if (movieCount > 0) out["电影"] = items.filter { it.kind == com.chen.doudoutv.data.model.MediaKind.MOVIE }
+        if (seriesCount > 0) out["剧集"] = items.filter { it.kind != com.chen.doudoutv.data.model.MediaKind.MOVIE }
+
+        val tags = if (serverGenres.isNotEmpty()) {
+            serverGenres.filter { it !in com.chen.doudoutv.ui.KindLikeGenres }
+        } else {
+            val counts = LinkedHashMap<String, Int>()
+            items.forEach { item ->
+                item.genreTokens().distinct().forEach { tag ->
+                    if (tag !in com.chen.doudoutv.ui.KindLikeGenres) counts[tag] = (counts[tag] ?: 0) + 1
+                }
+            }
+            counts.entries.sortedByDescending { it.value }.take(14).map { it.key }
+        }
+        tags.forEach { tag ->
+            out[tag] = items.filter { it.genreTokens().contains(tag) }
+        }
+
+        _categoryBuckets = out
+    }
+
+    /** [refreshCategoryBuckets] 之后调用，取某分类桶的条目；桶不存在返回空列表 */
+    fun bucketOf(name: String): List<MediaEntity> = _categoryBuckets[name].orEmpty()
+
     /**
      * 当前生效的首页来源：手动选择的来源（已删除或已停用则回退），
      * 从未选择过时默认取第一个启用中的来源。

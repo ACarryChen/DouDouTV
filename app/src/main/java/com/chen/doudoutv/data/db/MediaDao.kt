@@ -293,6 +293,8 @@ interface MediaDao {
             "posterUrl = CASE WHEN posterUrl = '' THEN :posterUrl ELSE posterUrl END, " +
             "backdropUrl = CASE WHEN backdropUrl = '' THEN :backdropUrl ELSE backdropUrl END, " +
             "logoUrl = CASE WHEN logoUrl = '' THEN :logoUrl ELSE logoUrl END, " +
+            "scrapedPosterUrl = :scrapedPosterUrl, " +
+            "scrapedBackdropUrl = :scrapedBackdropUrl, " +
             "overview = CASE WHEN overview = '' THEN :overview ELSE overview END, " +
             "genres = CASE WHEN genres = '' THEN :genres ELSE genres END, " +
             "rating = CASE WHEN rating <= 0 THEN :rating ELSE rating END, " +
@@ -304,6 +306,8 @@ interface MediaDao {
         posterUrl: String,
         backdropUrl: String,
         logoUrl: String,
+        scrapedPosterUrl: String,
+        scrapedBackdropUrl: String,
         overview: String,
         genres: String,
         rating: Double,

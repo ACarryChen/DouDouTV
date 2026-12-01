@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -497,17 +500,23 @@ fun TvDetailScreen(
     }
     /** 焦点停在货架哪一集：下方视频信息面板跟着它走；离开货架保留最后一集（UI 树里写，这里读） */
     val focusedEpIdState = remember(mediaId) { mutableStateOf(0L) }
-    var focusedEpId by focusedEpIdState
-    // 面板跟焦：优先焦点所在集，其次接址那一集，最后本页首集；
-    // Emby 电影没有分集，壳行本身就是可播实体，影片信息挂在它上面
-    val infoEpisode = pagedEpisodes.firstOrNull { it.id == focusedEpId }
-        ?: pagedEpisodes.firstOrNull { it.id == recallEpisodeId }
-        ?: pagedEpisodes.firstOrNull()
-        ?: media?.takeIf { isEmbySource && it.kind != MediaKind.SERIES }
-    // 订阅后台补填信号：缓存填好递增 tick → 本屏重组 → 下面重读缓存，面板随即出现
-    vm.embyMediaInfoTick
-    val episodeMediaInfo = if (isEmbySource) infoEpisode?.let { vm.embyMediaInfoOf(it.remoteId) } else null
-    val hasMediaInfoPanel = episodeMediaInfo != null && infoEpisode != null
+    // 焦点路由只关心面板在不在；派生状态避免每换一集都重组整页，但面板显隐变化仍会同步。
+    val hasMediaInfoPanelState = remember(
+        focusedEpIdState, pagedEpisodes, recallEpisodeId, media, isEmbySource, vm
+    ) {
+        derivedStateOf {
+            if (!isEmbySource) {
+                false
+            } else {
+                vm.embyMediaInfoTick
+                val infoEpisode = pagedEpisodes.firstOrNull { it.id == focusedEpIdState.value }
+                    ?: pagedEpisodes.firstOrNull { it.id == recallEpisodeId }
+                    ?: pagedEpisodes.firstOrNull()
+                    ?: media?.takeIf { it.kind != MediaKind.SERIES }
+                infoEpisode?.let { vm.embyMediaInfoOf(it.remoteId) } != null
+            }
+        }
+    }
     /**
      * 徽章取值：电影取该电影那个文件，剧集取当前季第一集那个文件。
      *
@@ -556,27 +565,8 @@ fun TvDetailScreen(
             pageTonesOf(dominant)
         }
     }
-    val top by animateColorAsState(tones.first, tween(Motion.SLOW), label = "tv_top")
-    val bottom by animateColorAsState(tones.second, tween(Motion.SLOW), label = "tv_bottom")
-
-    val bgBrush = remember(top, bottom) {
-        Brush.verticalGradient(
-            0f to top,
-            0.34f to top,
-            0.72f to lerp(top, bottom, 0.72f),
-            1f to bottom
-        )
-    }
-    // 头图 → 填充色的溶解过渡
-    val headerScrim = remember(top) {
-        Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.30f),
-            0.28f to Color.Transparent,
-            0.55f to top.copy(alpha = 0.34f),
-            0.80f to top.copy(alpha = 0.82f),
-            1f to top
-        )
-    }
+    val topColor = animateColorAsState(tones.first, tween(Motion.SLOW), label = "tv_top")
+    val bottomColor = animateColorAsState(tones.second, tween(Motion.SLOW), label = "tv_bottom")
 
     // 图一律「刮来的优先」，与手机端同一口径：源站那张常常是豆瓣缩略图，
     // Emby 公共片库的图也一样糙；刮不到时（字段为空）自然回落到条目自己的图。
@@ -612,9 +602,9 @@ fun TvDetailScreen(
             loading = loading,
             skeletonArmed = skeletonArmed,
             reveal = reveal,
-            bgBrush = bgBrush,
+            topColor = topColor,
+            bottomColor = bottomColor,
             backdrop = backdrop,
-            headerScrim = headerScrim,
             logo = logo,
             directors = directors,
             scraped = scraped,
@@ -635,10 +625,8 @@ fun TvDetailScreen(
             hasEpisodes = hasEpisodes,
             hasControlAnchor = hasControlAnchor,
             hasCast = hasCast,
-            hasMediaInfoPanel = hasMediaInfoPanel,
-            hasPageRow = hasPageRow,
-            episodeMediaInfo = episodeMediaInfo,
-            infoEpisode = infoEpisode
+            hasMediaInfoPanelState = hasMediaInfoPanelState,
+            hasPageRow = hasPageRow
         ),
         scrollState = scrollState,
         scope = scope,
@@ -685,9 +673,9 @@ private class TvDetailBodyUi(
     val loading: Boolean,
     val skeletonArmed: Boolean,
     val reveal: Animatable<Float, AnimationVector1D>,
-    val bgBrush: Brush,
+    val topColor: State<Color>,
+    val bottomColor: State<Color>,
     val backdrop: String,
-    val headerScrim: Brush,
     val logo: String,
     val directors: String,
     val scraped: EmbyClient.ItemDetail?,
@@ -708,10 +696,8 @@ private class TvDetailBodyUi(
     val hasEpisodes: Boolean,
     val hasControlAnchor: Boolean,
     val hasCast: Boolean,
-    val hasMediaInfoPanel: Boolean,
-    val hasPageRow: Boolean,
-    val episodeMediaInfo: EmbyClient.MediaInfo?,
-    val infoEpisode: MediaEntity?
+    val hasMediaInfoPanelState: State<Boolean>,
+    val hasPageRow: Boolean
 )
 
 /**
@@ -745,14 +731,11 @@ private fun TvDetailScreenBody(
     var showSkipDialog by sink.showSkipDialog
     var showOverflowMenu by sink.showOverflowMenu
     var showScrapeDialog by sink.showScrapeDialog
-    var focusedEpId by sink.focusedEpId
     val item = media
     val loading = ui.loading
     val skeletonArmed = ui.skeletonArmed
     val reveal = ui.reveal
-    val bgBrush = ui.bgBrush
     val backdrop = ui.backdrop
-    val headerScrim = ui.headerScrim
     val logo = ui.logo
     val directors = ui.directors
     val scraped = ui.scraped
@@ -773,10 +756,8 @@ private fun TvDetailScreenBody(
     val hasEpisodes = ui.hasEpisodes
     val hasControlAnchor = ui.hasControlAnchor
     val hasCast = ui.hasCast
-    val hasMediaInfoPanel = ui.hasMediaInfoPanel
+    val hasMediaInfoPanel = ui.hasMediaInfoPanelState.value
     val hasPageRow = ui.hasPageRow
-    val episodeMediaInfo = ui.episodeMediaInfo
-    val infoEpisode = ui.infoEpisode
     val favoriteFocusRequester = focus.favorite
     val overflowFocusRequester = focus.overflow
     val playFocusRequester = focus.play
@@ -821,13 +802,24 @@ private fun TvDetailScreenBody(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(bgBrush)
+                .drawBehind {
+                    val top = ui.topColor.value
+                    val bottom = ui.bottomColor.value
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to top,
+                            0.34f to top,
+                            0.72f to lerp(top, bottom, 0.72f),
+                            1f to bottom
+                        )
+                    )
+                }
         ) {
         // 背景横版图铺满整个页面，向下溶解到主色填充（画法见 [TvDetailBackdropScrim]）。
         TvDetailBackdropScrim(
             backdrop = backdrop,
             title = item?.title,
-            headerScrim = headerScrim
+            topColor = ui.topColor
         )
 
         val screenH = LocalConfiguration.current.screenHeightDp.dp
@@ -967,7 +959,7 @@ private fun TvDetailScreenBody(
                 .verticalScroll(scrollState)
         ) {
             // 顶部占位：把首屏骨架推到屏幕 55% 处，
-            // 落在 headerScrim 主色已较浓的区域，不挡海报主体、沉浸感更强
+            // 落在主色渐层已较浓的区域，不挡海报主体、沉浸感更强
             Spacer(Modifier.height(screenH * 0.55f))
 
             if (loading && skeletonArmed) {
@@ -1107,7 +1099,7 @@ private fun TvDetailScreenBody(
                                 belowEpisodesFocusRequester = if (hasCast) castFocusRequesters.first()
                                     else castDownTarget,
                                 onFocusedEp = { id, target ->
-                                    focusedEpId = id
+                                    sink.focusedEpId.value = id
                                     epStand.requester = target
                                 },
                                 onPlayEpisode = { id ->
@@ -1147,15 +1139,16 @@ private fun TvDetailScreenBody(
                         // ---------- 视频信息：Emby 分集媒体流参数，整页最后一层 ----------
                         // 电视没有自由滚动：焦点走不到的内容等于看不到，所以面板自己是一站
                         // （主演 ↓ 落这里），而不是挂在主演下面的只读死区。
-                        if (episodeMediaInfo != null && infoEpisode != null) {
-                            Spacer(Modifier.height(16.dp))
-                            TvEpisodeMediaInfoPanel(
-                                info = episodeMediaInfo,
-                                episode = infoEpisode,
-                                focusRequester = mediaInfoFocusRequester,
-                                focusUp = { if (hasCast) castFocusRequesters.first() else castUpTarget() }
-                            )
-                        }
+                        TvEpisodeMediaInfo(
+                            vm = vm,
+                            focusedEpId = sink.focusedEpId,
+                            pagedEpisodes = pagedEpisodes,
+                            recallEpisodeId = recallEpisodeId,
+                            media = item,
+                            isEmbySource = isEmbySource,
+                            focusRequester = mediaInfoFocusRequester,
+                            focusUp = { if (hasCast) castFocusRequesters.first() else castUpTarget() }
+                        )
                     }
                 }
             }
@@ -1521,7 +1514,7 @@ private fun computeTvCast(
 
 /** 背景横版图铺满整个页面，向下溶解到主色填充；文字堆在左半屏，横向再压一层暗保证可读性 */
 @Composable
-private fun TvDetailBackdropScrim(backdrop: String, title: String?, headerScrim: Brush) {
+private fun TvDetailBackdropScrim(backdrop: String, title: String?, topColor: State<Color>) {
     if (backdrop.isNotBlank()) {
         AsyncImage(
             model = backdrop,
@@ -1533,7 +1526,18 @@ private fun TvDetailBackdropScrim(backdrop: String, title: String?, headerScrim:
         Box(
             Modifier
                 .fillMaxSize()
-                .background(headerScrim)
+                .drawBehind {
+                    val top = topColor.value
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.30f),
+                            0.28f to Color.Transparent,
+                            0.55f to top.copy(alpha = 0.34f),
+                            0.80f to top.copy(alpha = 0.82f),
+                            1f to top
+                        )
+                    )
+                }
         )
         // 横向左侧加深：文字都堆在左半屏，需要更厚的暗层保证可读性
         Box(
@@ -1855,13 +1859,17 @@ private fun TvDetailEpisodesSection(
 
     // 控制条：多源 / 多季 / 跳过片头胶囊（翻页已挪到下方独立行）。
     // 有源或季时它是「播放 ↔ 选集」之间的焦点站；只有翻页时交给翻页行。
+    //
+    // === 布局：左侧 pills 可横滚 + 右侧跳过片头固定 ===
+    // 外层 Row：playSources + tvSeasons 包在一个带 horizontalScroll 的内层 Row 里，
+    //           skip intro pill 放在外层末尾 → 永远在屏幕最右边、不被左侧溢出遮挡。
+    //           左侧 pills 多了可以横向滚，焦点移动到被遮挡的 pill 时 bringIntoView 把它带出来。
     if (hasControlAnchor) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
             val pillFocus = Modifier.focusProperties {
                 // ↑ 按版面顺序往回走：展开按钮 > 播放键
@@ -1880,35 +1888,58 @@ private fun TvDetailEpisodesSection(
                     true
                 } else false
             }.then(publishStand(controlsFocusRequester))
-            // 播放源 / 云盘切换：多条源时展示，默认第一条
-            if (playSources.size > 1) {
-                playSources.forEachIndexed { index, src ->
-                    TvPillButton(
-                        text = src,
-                        primary = selectedPlaySource == src,
-                        modifier = if (index == 0) {
-                            pillFocus.focusRequester(controlsFocusRequester)
-                        } else pillFocus,
-                        onClick = { onSelectSource(src) }
-                    )
+
+            val leftScroll = rememberScrollState()
+            Row(
+                Modifier
+                    .weight(1f, fill = false)
+                    .horizontalScroll(leftScroll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 播放源 / 云盘切换：多条源时展示，默认第一条
+                if (playSources.size > 1) {
+                    playSources.forEachIndexed { index, src ->
+                        val bringer = remember(src) { BringIntoViewRequester() }
+                        TvPillButton(
+                            text = src,
+                            primary = selectedPlaySource == src,
+                            modifier = pillFocus
+                                .bringIntoViewRequester(bringer)
+                                .onFocusChanged { if (it.isFocused) scope.launch { bringer.bringIntoView() } }
+                                .then(
+                                    if (index == 0) Modifier.focusRequester(controlsFocusRequester)
+                                    else Modifier
+                                ),
+                            onClick = { onSelectSource(src) }
+                        )
+                    }
+                }
+                if (tvSeasons.size > 1) {
+                    tvSeasons.forEachIndexed { index, sn ->
+                        val bringer = remember(sn) { BringIntoViewRequester() }
+                        TvPillButton(
+                            text = if (sn > 0) "第 $sn 季" else "正片",
+                            primary = sn == selectedSeason,
+                            // 源和季都在时，锚点交给第一颗源按钮，避免两个节点挂同一个 requester
+                            modifier = pillFocus
+                                .bringIntoViewRequester(bringer)
+                                .onFocusChanged { if (it.isFocused) scope.launch { bringer.bringIntoView() } }
+                                .then(
+                                    if (playSources.size <= 1 && index == 0) {
+                                        Modifier.focusRequester(controlsFocusRequester)
+                                    } else Modifier
+                                ),
+                            onClick = { onSeasonChange(sn) }
+                        )
+                    }
                 }
             }
-            if (tvSeasons.size > 1) {
-                tvSeasons.forEachIndexed { index, sn ->
-                    TvPillButton(
-                        text = if (sn > 0) "第 $sn 季" else "正片",
-                        primary = sn == selectedSeason,
-                        // 源和季都在时，锚点交给第一颗源按钮，避免两个节点挂同一个 requester
-                        modifier = if (playSources.size <= 1 && index == 0) {
-                            pillFocus.focusRequester(controlsFocusRequester)
-                        } else pillFocus,
-                        onClick = { onSeasonChange(sn) }
-                    )
-                }
-            }
+
             // 「跳过片头」胶囊：剧集 + 全局开关开启才出现，点击弹预设弹窗。
-            // 配置写在剧集壳行上：全剧生效、每部剧只配一次。
+            // === 固定在外层 Row 末尾：永远不被左侧 pills 遮挡 ===
             if (skipPillVisible) {
+                Spacer(Modifier.width(8.dp))
                 TvPillButton(
                     text = if (item.introSkipMs > 0)
                         "跳过片头 ${fmtIntroMs(item.introSkipMs)}"
@@ -1916,9 +1947,11 @@ private fun TvDetailEpisodesSection(
                     primary = item.introSkipMs > 0,
                     // 单源单季时胶囊就是控制条唯一元件，锚点得跟着挂到它，
                     // 否则控制条的上键落点指向一个没挂载的节点。
-                    modifier = if (playSources.size <= 1 && tvSeasons.size <= 1) {
-                        pillFocus.focusRequester(controlsFocusRequester)
-                    } else pillFocus,
+                    modifier = pillFocus.then(
+                        if (playSources.size <= 1 && tvSeasons.size <= 1) {
+                            Modifier.focusRequester(controlsFocusRequester)
+                        } else Modifier
+                    ),
                     onClick = onShowSkipDialog
                 )
             }
@@ -2414,14 +2447,12 @@ private fun TvDetailSkeleton() {
     val pageW = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     val bandW = pageW * 0.34f
     val transition = rememberInfiniteTransition(label = "tv_detail_skeleton")
-    val phase by transition.animateFloat(
+    val phase = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1250, easing = LinearEasing), RepeatMode.Restart),
         label = "tv_detail_band"
     )
-    // 光带左端在「整屏坐标系」里的位置：从屏幕外左侧进、屏幕外右侧出，一轮 1.25s
-    val bandX = -bandW + phase * (pageW + bandW)
     // 底色取 SurfaceHi → SurfaceRaise 的中段，高光在其上再叠 8.5% 白
     val base = lerp(AppColors.SurfaceHi, AppColors.SurfaceRaise, 0.45f)
     val hi = lerp(base, Color.White, 0.085f)
@@ -2434,22 +2465,22 @@ private fun TvDetailSkeleton() {
                 .padding(start = TvPagePadding, end = 12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Skel(Modifier.width(360.dp).height(72.dp), bandX, bandW, base, hi, Radius.Sm)
+                Skel(Modifier.width(360.dp).height(72.dp), phase, pageW, bandW, base, hi, Radius.Sm)
                 Spacer(Modifier.width(14.dp))
-                Skel(Modifier.size(40.dp), bandX, bandW, base, hi, CircleShape)
+                Skel(Modifier.size(40.dp), phase, pageW, bandW, base, hi, CircleShape)
             }
             Spacer(Modifier.height(8.dp))
-            Skel(Modifier.width(220.dp).height(18.dp), bandX, bandW, base, hi, Radius.Pill)
+            Skel(Modifier.width(220.dp).height(18.dp), phase, pageW, bandW, base, hi, Radius.Pill)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Skel(Modifier.width(64.dp).height(26.dp), bandX, bandW, base, hi, Radius.Pill)
-                Skel(Modifier.width(52.dp).height(26.dp), bandX, bandW, base, hi, Radius.Pill)
-                Skel(Modifier.width(74.dp).height(26.dp), bandX, bandW, base, hi, Radius.Pill)
+                Skel(Modifier.width(64.dp).height(26.dp), phase, pageW, bandW, base, hi, Radius.Pill)
+                Skel(Modifier.width(52.dp).height(26.dp), phase, pageW, bandW, base, hi, Radius.Pill)
+                Skel(Modifier.width(74.dp).height(26.dp), phase, pageW, bandW, base, hi, Radius.Pill)
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Skel(Modifier.width(176.dp).height(58.dp), bandX, bandW, base, hi, Radius.Pill)
-                Skel(Modifier.width(132.dp).height(52.dp), bandX, bandW, base, hi, Radius.Pill)
+                Skel(Modifier.width(176.dp).height(58.dp), phase, pageW, bandW, base, hi, Radius.Pill)
+                Skel(Modifier.width(132.dp).height(52.dp), phase, pageW, bandW, base, hi, Radius.Pill)
             }
         }
 
@@ -2458,15 +2489,15 @@ private fun TvDetailSkeleton() {
             Spacer(Modifier.height(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(620, 600, 560, 430).forEach { w ->
-                    Skel(Modifier.width(w.dp).height(16.dp), bandX, bandW, base, hi, Radius.Sm)
+                    Skel(Modifier.width(w.dp).height(16.dp), phase, pageW, bandW, base, hi, Radius.Sm)
                 }
             }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                repeat(6) { Skel(Modifier.size(56.dp), bandX, bandW, base, hi, CircleShape) }
+                repeat(6) { Skel(Modifier.size(56.dp), phase, pageW, bandW, base, hi, CircleShape) }
             }
             Spacer(Modifier.height(16.dp))
-            Skel(Modifier.width(220.dp).height(18.dp), bandX, bandW, base, hi, Radius.Pill)
+            Skel(Modifier.width(220.dp).height(18.dp), phase, pageW, bandW, base, hi, Radius.Pill)
             Spacer(Modifier.height(10.dp))
             repeat(2) {
                 Row(
@@ -2474,7 +2505,7 @@ private fun TvDetailSkeleton() {
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     repeat(TV_GRID_COLS) {
-                        Skel(Modifier.weight(1f).height(64.dp), bandX, bandW, base, hi, Radius.Md)
+                        Skel(Modifier.weight(1f).height(64.dp), phase, pageW, bandW, base, hi, Radius.Md)
                     }
                 }
             }
@@ -2493,7 +2524,8 @@ private fun TvDetailSkeleton() {
 @Composable
 private fun Skel(
     modifier: Modifier,
-    bandX: Float,
+    phase: State<Float>,
+    pageW: Float,
     bandW: Float,
     base: Color,
     hi: Color,
@@ -2505,6 +2537,7 @@ private fun Skel(
             .onGloballyPositioned { rootX[0] = it.positionInRoot().x }
             .clip(shape)
             .drawBehind {
+                val bandX = -bandW + phase.value * (pageW + bandW)
                 val start = bandX - rootX[0]
                 drawRect(
                     Brush.linearGradient(
@@ -2667,6 +2700,33 @@ private fun TvEpisodeCard(
         (episode.positionMs.toFloat() / episode.durationMs).coerceIn(0f, 1f)
     } else 0f
 
+    // === 剧集标题 marquee：焦点在位延迟启动 + 单向无缝循环，失焦直接归位 ===
+    //
+    // 大牌流媒体（Netflix / Disney+）的三层升级：
+    //  1. 延迟启动 900ms —— 用户快速切集时动画根本不会启动，只有停住阅读才滚
+    //  2. 单向无缝循环 —— 文字复制一份接在后面，滚到一半时 scrollTo(0) 瞬移，
+    //     用户看到的是"无穷跑马灯"，没掉头停顿
+    //  3. 失焦直接归位 scrollTo(0) —— 不做动画，下一张卡进来时画面干净
+    //
+    // 弱盒子取舍：边缘渐隐这次不加，每帧多一个 drawRect 会吃帧。
+    val labelScroll = rememberScrollState()
+    LaunchedEffect(focused, label) {
+        // 先直接归位（无论进出焦点）
+        labelScroll.scrollTo(0)
+        if (!focused) return@LaunchedEffect
+        // 内容没溢出 → 不需要 marquee
+        if (labelScroll.maxValue <= 0) return@LaunchedEffect
+        // 延迟启动：快速切集时动画被 cancel，用户永远看不到滚起来又停
+        delay(900L)
+        // 焦点在期间一直滚（while 配合 effect cancel，失焦自然停）
+        while (true) {
+            // 内容是双份（Text + Text），滚到 maxValue/2 刚好是第一份滚完、
+            // 第二份完整出现在视口，此时 scrollTo(0) 瞬移用户看不到跳
+            labelScroll.animateScrollTo(labelScroll.maxValue / 2, animationSpec = tween(3600))
+            labelScroll.scrollTo(0) // 瞬移，无动画
+        }
+    }
+
     // 焦点链两端共用：路由必须排在焦点目标之前；clickable 必须排在 focusable 外面，
     // 两者共用一个 interactionSource（反过来写 OK 键会冒泡到不了里层，详见原注释）。
     val focusChain = modifier
@@ -2730,13 +2790,29 @@ private fun TvEpisodeCard(
             )
             .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
-        Text(
-            label,
-            color = if (watched) AppColors.BrandSoft else PageTitle,
-            style = MaterialTheme.typography.titleSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // === 剧集标题：Row 始终挂 horizontalScroll（双份文字） ===
+        // 非焦点时 ScrollState 停在 0，用户只看到第一份 Text（Ellipsis），
+        // 焦点时 LaunchedEffect 启动单向无缝循环动画。双份文字确保 maxValue >= 0
+        // 始终成立（至少两个字重复），失焦时无需处理 maxValue==0 的边界。
+        Row(Modifier.horizontalScroll(labelScroll)) {
+            Text(
+                label,
+                color = if (watched) AppColors.BrandSoft else PageTitle,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                label,
+                color = if (watched) AppColors.BrandSoft else PageTitle,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                modifier = Modifier.padding(start = 24.dp)
+            )
+        }
         Spacer(Modifier.height(6.dp))
         // 已看进度：一眼能看出这部剧看到哪了
         Box(
@@ -2814,6 +2890,36 @@ private fun FormatBadgesRow(
                 chipHeight = 30.dp
             )
         }
+    }
+}
+
+/** 跟焦状态只驱动这块面板，避免每换一集重组整个详情页。 */
+@Composable
+private fun TvEpisodeMediaInfo(
+    vm: LibraryViewModel,
+    focusedEpId: MutableState<Long>,
+    pagedEpisodes: List<MediaEntity>,
+    recallEpisodeId: Long,
+    media: MediaEntity?,
+    isEmbySource: Boolean,
+    focusRequester: FocusRequester,
+    focusUp: () -> FocusRequester
+) {
+    if (isEmbySource) vm.embyMediaInfoTick
+    val focusedId = focusedEpId.value
+    val infoEpisode = pagedEpisodes.firstOrNull { it.id == focusedId }
+        ?: pagedEpisodes.firstOrNull { it.id == recallEpisodeId }
+        ?: pagedEpisodes.firstOrNull()
+        ?: media?.takeIf { isEmbySource && it.kind != MediaKind.SERIES }
+    val episodeMediaInfo = if (isEmbySource) infoEpisode?.let { vm.embyMediaInfoOf(it.remoteId) } else null
+    if (episodeMediaInfo != null && infoEpisode != null) {
+        Spacer(Modifier.height(16.dp))
+        TvEpisodeMediaInfoPanel(
+            info = episodeMediaInfo,
+            episode = infoEpisode,
+            focusRequester = focusRequester,
+            focusUp = focusUp
+        )
     }
 }
 

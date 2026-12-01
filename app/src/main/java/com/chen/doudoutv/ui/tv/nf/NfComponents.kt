@@ -843,7 +843,8 @@ fun NfPosterCard(
     fillCell: Boolean = false,
     anchorStart: Boolean = false,
     /** 已经刮过：左上角挂 TMDB 图标 + 评分（透明底）；null = 没刮过，与经典版海报卡同一画法 */
-    scrapedRating: Double? = null
+    scrapedRating: Double? = null,
+    cardMotion: Prefs.CardMotion = Prefs.tvCardMotion
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -851,13 +852,13 @@ fun NfPosterCard(
     val liftPx = with(density) { PosterLift.toPx() }
     // 焦点所在的那一项不许被 Lazy 回收，否则 1.9 会直接把焦点清空（见 tvKeepFocusedItemAlive）
     tvKeepFocusedItemAlive(focused)
-    val liftMode = Prefs.tvCardMotion == Prefs.CardMotion.LIFT
+    val liftMode = cardMotion == Prefs.CardMotion.LIFT
     val motion = animateFloatAsState(
         if (focused) 1f else 0f,
         tween(Motion.FAST, easing = Motion.Ease),
         label = "nfCardMotion"
     )
-    val cardShape = remember { Radius.Md }
+    val cardShape = Radius.Md
 
     Column(
         modifier
@@ -895,8 +896,18 @@ fun NfPosterCard(
         ) {
             // 内容体单独一个组合函数、只收稳定原语参数：焦点态翻转会重组外壳（层级 / 位移都跟着变），
             // 参数没变时内容体整块被跳过，图片不跟着重排。一屏几十张卡，这块不切开就白吃一遍布局。
+            // === 分类页网格降级链：TMDB 高清 → 源站直链 → 渐变占位 ===
+            // scrapedPosterUrl 是刮削来的 image.tmdb.org 直链（高清），优先尝试；
+            // posterUrl / backdropUrl 是源站直链（国内 CDN 几乎必通），失败自动回落；
+            // 全部失败才画渐变+首字水印 PosterFallback。
+            val primary = item.scrapedPosterUrl.ifBlank { item.posterUrl }.ifBlank { item.backdropUrl }
+            val secondary = if (primary == item.scrapedPosterUrl) {
+                // TMDB 当主图时，源站 posterUrl / backdropUrl 是备选
+                listOf(item.posterUrl, item.backdropUrl).firstOrNull { it.isNotBlank() }.orEmpty()
+            } else ""
             NfPosterBody(
-                model = item.posterUrl.ifBlank { item.backdropUrl },
+                model = primary,
+                fallbackUrl = secondary,
                 title = item.title,
                 fillCell = fillCell,
                 width = width,
@@ -931,6 +942,7 @@ private fun NfPosterBody(
     fillCell: Boolean,
     width: Dp,
     scrapedRating: Double? = null,
+    fallbackUrl: String = ""
 ) {
     Box(
         Modifier
@@ -938,7 +950,11 @@ private fun NfPosterBody(
             .then(if (fillCell) Modifier.aspectRatio(2f / 3f) else Modifier.height(width * 1.5f))
             .background(AppColors.SurfaceHi)
     ) {
-        PosterArt(model = model, contentDescription = title) {
+        PosterArt(
+            model = model,
+            fallbackModel = fallbackUrl.ifBlank { null },
+            contentDescription = title
+        ) {
             PosterFallback(
                 title = title,
                 showTitle = false,
@@ -983,7 +999,7 @@ fun NfContinueCard(
     val liftPx = with(density) { CardLift.toPx() }
     val scale = animateFloatAsState(if (focused) 1.06f else 1f, tween(Motion.FAST, easing = Motion.Ease), label = "nfCont")
     val lift = animateFloatAsState(if (focused) liftPx else 0f, tween(Motion.FAST, easing = Motion.Ease), label = "nfContLift")
-    val cardShape = remember { Radius.Md }
+    val cardShape = Radius.Md
     val progress = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs).coerceIn(0f, 1f) else 0f
 
     // 长按 OK / Menu 键唤出操作菜单。按键拦截必须排在 clickable 之前：
@@ -1142,6 +1158,7 @@ fun NfSubNav(
         if (target != null) state.animateScrollToItem(target)
     }
     val chipBar = rememberNfBarFocus()
+    val chipFocusChanged = onChipFocus?.let { cb -> { i: Int, focused: Boolean -> if (focused) cb(i) } }
     Box(modifier.nfBarFrameHost(chipBar)) {
         LazyRow(
             Modifier
@@ -1178,7 +1195,7 @@ fun NfSubNav(
                         .then(if (index == 0 && firstChipFocus != null) Modifier.focusRequester(firstChipFocus) else Modifier),
                     bar = chipBar,
                     index = index,
-                    onFocused = onChipFocus?.let { cb -> { i, f -> if (f) cb(i) } }
+                    onFocused = chipFocusChanged
                 )
             }
         }
@@ -1268,6 +1285,8 @@ fun NfPosterGrid(
     scrapedRatings: Map<Long, Double>? = null
 ) {
     val columns = tvPosterColumns()
+    val posterWidth = Prefs.posterSize.tvDp.dp
+    val cardMotion = Prefs.tvCardMotion
     // 记录要在建 gridState 之前读出来：数据还没补齐时 LazyGrid 会把位置 clamp 到末尾，
     // 并通过 gridState 的写回把原记录改小，之后就再也回不到离开时那一屏
     val saved = remember(pageKey) { ReturnSpot.scrollOf(pageKey) }
@@ -1276,7 +1295,7 @@ fun NfPosterGrid(
         precompose = posterGridPrecompose(columns)
     )
     val firstId = items.firstOrNull()?.id
-    val focusRequesters = remember { mutableMapOf<Long, FocusRequester>() }
+    val focusRequesters = remember(pageKey) { mutableMapOf<Long, FocusRequester>() }
     val scope = rememberCoroutineScope()
     var verticalMoveJob by remember { mutableStateOf<Job?>(null) }
     fun requesterAt(index: Int): FocusRequester? {
@@ -1311,9 +1330,10 @@ fun NfPosterGrid(
         horizontalArrangement = Arrangement.spacedBy(NfCardGap),
         verticalArrangement = Arrangement.spacedBy(NfRowVerticalPadding)
     ) {
-        gridItemsIndexed(items, key = { _, it -> "nf_grid_${it.id}" }, contentType = { _, _ -> "poster" }) { index, item ->
-            val ownFocus = focusRequesters.getOrPut(item.id) { FocusRequester() }
-            val cardFocus = if (item.id == firstId) firstFocus else ownFocus
+        gridItemsIndexed(items, key = { _, it -> it.id }, contentType = { _, _ -> "poster" }) { index, item ->
+            // 首卡同时是本页的入口锚点，记账复用它的 requester，不挂第二个
+            val cardFocus = if (item.id == firstId) firstFocus
+                else focusRequesters.getOrPut(item.id) { FocusRequester() }
             // 上下固定走同列，避开 Lazy 网格跨行时的几何搜索偏差；目标未组合时先滚到该行再交焦。
             val verticalMove = Modifier.onPreviewKeyEvent { event ->
                 val code = event.nativeKeyEvent.keyCode
@@ -1344,6 +1364,8 @@ fun NfPosterGrid(
                 item = item,
                 onClick = { onDetail(item.id) },
                 fillCell = true,
+                width = posterWidth,
+                cardMotion = cardMotion,
                 anchorStart = index % columns == 0,
                 // 首卡同时是本页的入口锚点，记账复用它的 requester，不挂第二个
                 modifier = Modifier

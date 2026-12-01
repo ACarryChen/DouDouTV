@@ -1063,9 +1063,14 @@ fun GenreScreen(
     val columns = if (isTv) 6 else 3
     val hSpacing = if (isTv) 14.dp else 9.dp
 
-    var kind by remember { mutableStateOf(initialKind) }
-    var genre by remember { mutableStateOf(initialGenre) }
-    var library by remember { mutableStateOf(initialLibrary) }
+    // kind / genre / library 记在 ReturnSpot 里：进详情页再回来时不丢选中态
+    val pageKey = "phone_genre_page/${initialKind}/${initialGenre}/${initialLibrary}"
+    var kind by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/kind") ?: initialKind) }
+    var genre by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/genre") ?: initialGenre) }
+    var library by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/library") ?: initialLibrary) }
+    LaunchedEffect(kind) { ReturnSpot.saveStand("$pageKey/kind", kind ?: "") }
+    LaunchedEffect(genre) { ReturnSpot.saveStand("$pageKey/genre", genre ?: "") }
+    LaunchedEffect(library) { ReturnSpot.saveStand("$pageKey/library", library ?: "") }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
     var items by remember { mutableStateOf<List<MediaEntity>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -1846,8 +1851,17 @@ fun TvBoxCategoryScreen(
     }
     val hSpacing = 9.dp
 
-    // 进页时带着首页的那个分类，之后在页内原地切换
-    var currentTypeId by remember(typeId) { mutableStateOf(typeId) }
+    // 进页时带着首页的那个分类，之后在页内原地切换。
+    // currentTypeId 记在 ReturnSpot 里：进详情页再回来（AnimatedContent 销毁重建这一页）时，
+    // 不会回到路由参数里的初始 typeId，而是保留用户最后选中的那个。
+    val pageKey = "phone_cat/$typeId"
+    var currentTypeId by remember(typeId) {
+        mutableStateOf(ReturnSpot.standOf(pageKey) ?: typeId)
+    }
+    // 切换时实时写回 ReturnSpot
+    LaunchedEffect(currentTypeId) {
+        ReturnSpot.saveStand(pageKey, currentTypeId)
+    }
     val categories = vm.homeCategories
     val currentName = categories.firstOrNull { it.typeId == currentTypeId }?.typeName ?: typeName
 

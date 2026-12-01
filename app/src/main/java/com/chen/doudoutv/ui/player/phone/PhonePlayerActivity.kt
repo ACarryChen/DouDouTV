@@ -1839,7 +1839,7 @@ private fun PlayerScreen(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 104.dp)
+                    .padding(top = 72.dp)
             )
         }
 

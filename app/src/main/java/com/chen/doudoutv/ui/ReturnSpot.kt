@@ -37,15 +37,22 @@ object ReturnSpot {
     /** 滚动位置：纵向列表用 index+offset，纯 ScrollState 的页面只用 offset */
     data class Scroll(val index: Int, val offset: Int)
 
-    private val scrolls = HashMap<String, Scroll>()
+    private val scrolls = HashMap<String, Long>()
     private val stands = HashMap<String, String>()
 
     @Synchronized
-    fun scrollOf(key: String): Scroll? = scrolls[key]
+    fun scrollOf(key: String): Scroll? = scrolls[key]?.let {
+        Scroll((it ushr 32).toInt(), it.toInt())
+    }
 
     @Synchronized
     fun saveScroll(key: String, scroll: Scroll) {
-        scrolls[key] = scroll
+        saveScrollPacked(key, scroll.index, scroll.offset)
+    }
+
+    @Synchronized
+    internal fun saveScrollPacked(key: String, index: Int, offset: Int) {
+        scrolls[key] = (index.toLong() shl 32) or (offset.toLong() and 0xffffffffL)
     }
 
     @Synchronized
@@ -180,8 +187,10 @@ fun ReturnSpot.listState(key: String, precompose: PrecomposeWindow = PrecomposeW
         newListState(precompose, saved?.index ?: 0, saved?.offset ?: 0)
     }
     LaunchedEffect(state, key) {
-        snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
-            .collect { (index, offset) -> saveScroll(key, ReturnSpot.Scroll(index, offset)) }
+        snapshotFlow {
+            (state.firstVisibleItemIndex.toLong() shl 32) or
+                (state.firstVisibleItemScrollOffset.toLong() and 0xffffffffL)
+        }.collect { saveScrollPacked(key, (it ushr 32).toInt(), it.toInt()) }
     }
     return state
 }
@@ -194,8 +203,10 @@ fun ReturnSpot.gridState(key: String, precompose: PrecomposeWindow = PrecomposeW
         newGridState(precompose, saved?.index ?: 0, saved?.offset ?: 0)
     }
     LaunchedEffect(state, key) {
-        snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
-            .collect { (index, offset) -> saveScroll(key, ReturnSpot.Scroll(index, offset)) }
+        snapshotFlow {
+            (state.firstVisibleItemIndex.toLong() shl 32) or
+                (state.firstVisibleItemScrollOffset.toLong() and 0xffffffffL)
+        }.collect { saveScrollPacked(key, (it ushr 32).toInt(), it.toInt()) }
     }
     return state
 }
@@ -219,7 +230,8 @@ fun ReturnSpot.cardStand(
     target: StandTarget,
     requester: FocusRequester
 ): Modifier {
-    if (mediaId == standCard(pageKey, rowKey)) {
+    val restoredId = remember(pageKey, rowKey) { standCard(pageKey, rowKey) }
+    if (mediaId == restoredId) {
         // 普通对象字段、不是 Compose 状态：交出 requester 不该把整行拖进重组
         remember(requester) { target.requester = requester }
     }
