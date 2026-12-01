@@ -162,9 +162,11 @@ fun HomeScreen(
     // 首页内容按选中的来源/站点（线路）过滤；无来源时原样返回
     val filteredLibrary = remember(library, selectedSource?.id, vm.homeSiteKey) { vm.filterForHome(library) }
     val filteredFeatured = remember(featured, selectedSource?.id, vm.homeSiteKey) { vm.filterForHome(featured) }
-    // 继续观看只看当前来源/线路的那份记录：换来源就看到另一份追看记录
-    val filteredContinue = remember(continueList, selectedSource?.id, vm.homeSiteKey) {
-        vm.filterForHome(continueList)
+    // 继续观看按「来源」过滤，不按线路过滤 —— 和 TV 端 NfHomeScreen 保持一致：
+    // 同一源下各线路的追看记录汇在一行，换线路不会把追看历史拆成两份
+    val filteredContinue = remember(continueList, selectedSource?.id) {
+        val homeId = selectedSource?.id
+        if (homeId == null) continueList else continueList.filter { it.sourceId == homeId }
     }
 
     // 轮播取当前线路 homeContent 的前 6 条（源站推荐顺序），来源与线路一致；
