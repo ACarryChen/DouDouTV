@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -94,6 +97,7 @@ import com.chen.doudoutv.ui.components.FormatBadgesRow
 import com.chen.doudoutv.ui.components.GlassBarClearance
 import com.chen.doudoutv.ui.components.badgeInfoFor
 import com.chen.doudoutv.ui.components.matchEpisodeInSource
+import com.chen.doudoutv.ui.components.sortedByEpisodeName
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.Motion
@@ -372,8 +376,15 @@ fun DetailScreen(
      * 每页 20 集（两列 × 10 行），顶部给页码条直接跳。电视端不切分页，保持原来的整季铺开。
      */
     val episodePageSize = 20
-    val episodePageCount = remember(visibleEpisodes, episodePageSize) {
-        if (visibleEpisodes.isEmpty()) 0 else (visibleEpisodes.size + episodePageSize - 1) / episodePageSize
+    /** 剧集名称排序方向：true=升序（默认，与原顺序一致）/ false=降序，分页条右侧按钮切换 */
+    var episodeSortAsc by remember(mediaId) { mutableStateOf(true) }
+    // 排序只影响「展示顺序」：分页、网格、货架都从这里取；续播目标 / 徽章取值仍用原序，
+    // 不改变「继续观看播哪一集」「画质徽章取哪个文件」的既有语义。
+    val displayEpisodes = remember(visibleEpisodes, episodeSortAsc) {
+        visibleEpisodes.sortedByEpisodeName(episodeSortAsc)
+    }
+    val episodePageCount = remember(displayEpisodes, episodePageSize) {
+        if (displayEpisodes.isEmpty()) 0 else (displayEpisodes.size + episodePageSize - 1) / episodePageSize
     }
     var episodePage by remember(mediaId) { mutableStateOf(0) }
     // 换季 / 换播放源回到第一页：分集集合已经换了，还停在第 5 页会看到不相干的内容
@@ -382,9 +393,9 @@ fun DetailScreen(
     LaunchedEffect(episodePageCount) {
         if (episodePage >= episodePageCount) episodePage = 0
     }
-    val pagedEpisodes = remember(visibleEpisodes, episodePage, episodePageSize) {
-        if (isTv) visibleEpisodes
-        else visibleEpisodes.drop(episodePage * episodePageSize).take(episodePageSize)
+    val pagedEpisodes = remember(displayEpisodes, episodePage, episodePageSize) {
+        if (isTv) displayEpisodes
+        else displayEpisodes.drop(episodePage * episodePageSize).take(episodePageSize)
     }
 
     /**
@@ -829,8 +840,8 @@ fun DetailScreen(
                                 val introMs = item.introSkipMs
                                 val brand = AppColors.Brand
                                 Text(
-                                    text = if (introMs > 0) "跳过片头 · ${fmtIntroMs(introMs)}"
-                                    else "跳过片头 · 关",
+                                    text = if (introMs > 0) "跳过片头 ${fmtIntroMs(introMs)}"
+                                    else "跳过片头",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (introMs > 0) brand else PageTextSecondary,
                                     modifier = Modifier
@@ -930,28 +941,44 @@ fun DetailScreen(
                             )
                         }
                     } else {
-                        // ---------- 分页条（仅手机端；集数不多时不出现） ----------
-                        if (!isTv && episodePageCount > 1) {
+                        // ---------- 分页条 + 排序按钮（仅手机端） ----------
+                        // 分页条可横滑（页数多被遮挡时滑动即可），排序按钮固定在它右侧不随滚动移动。
+                        if (!isTv) {
                             item {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    items(episodePageCount) { p ->
-                                        val from = p * episodePageSize + 1
-                                        val to = minOf((p + 1) * episodePageSize, visibleEpisodes.size)
-                                        FilterChip(
-                                            selected = episodePage == p,
-                                            onClick = { episodePage = p },
-                                            label = { Text("$from-$to") },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = AppColors.Brand,
-                                                selectedLabelColor = Color.White,
-                                                containerColor = PageSurfaceHi,
-                                                labelColor = PageTextSecondary
-                                            )
-                                        )
+                                    if (episodePageCount > 1) {
+                                        LazyRow(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            items(episodePageCount) { p ->
+                                                val from = p * episodePageSize + 1
+                                                val to = minOf((p + 1) * episodePageSize, visibleEpisodes.size)
+                                                FilterChip(
+                                                    selected = episodePage == p,
+                                                    onClick = { episodePage = p },
+                                                    label = { Text("$from-$to") },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = AppColors.Brand,
+                                                        selectedLabelColor = Color.White,
+                                                        containerColor = PageSurfaceHi,
+                                                        labelColor = PageTextSecondary
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
                                     }
+                                    // 剧集名称升 / 降序切换：图标随当前方向变化
+                                    EpisodeSortButton(
+                                        asc = episodeSortAsc,
+                                        onClick = { episodeSortAsc = !episodeSortAsc }
+                                    )
                                 }
                             }
                         }
@@ -1066,8 +1093,8 @@ fun DetailScreen(
                             showMoreMenu = true
                         },
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(40.dp)
+                            .width(28.dp)
+                            .height(34.dp)
                             .clip(Radius.Md)
                             .background(Brush.verticalGradient(DetailGlassStops))
                             .border(1.dp, DetailGlassEdge, Radius.Md)
@@ -1167,6 +1194,30 @@ fun DetailScreen(
 internal fun fmtIntroMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     return "%d:%02d".format(totalSec / 60, totalSec % 60)
+}
+
+/**
+ * 剧集排序按钮（升 / 降序）：固定在分页条右侧。
+ * 图标随当前排序方向切换 —— 升序显示 ↑，降序显示 ↓；样式与剧集 FilterChip 同档方形圆角。
+ */
+@Composable
+private fun EpisodeSortButton(asc: Boolean, onClick: () -> Unit) {
+    val brand = AppColors.Brand
+    val bg = if (asc) brand.copy(alpha = 0.18f) else PageSurfaceHi
+    Box(
+        Modifier
+            .clip(Radius.Md)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Icon(
+            imageVector = if (asc) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+            contentDescription = if (asc) "剧集升序" else "剧集降序",
+            tint = if (asc) brand else PageTextSecondary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1294,9 +1345,10 @@ private fun SkipIntroSheet(currentMs: Long, onDismiss: () -> Unit, onPick: (Long
                 style = MaterialTheme.typography.titleMedium,
                 color = AppColors.TextPrimary
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 presets.forEach { (ms, label) ->
                     FilterChip(

@@ -27,6 +27,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -259,6 +265,26 @@ class TvPlayerActivity : ComponentActivity() {
     /** 已配置片头时，点「设片头」弹的确认小面板显隐 */
     private var showIntroConfirm by mutableStateOf(false)
 
+    // ---------- 跳过片尾 ----------
+
+    /**
+     * 剧集片尾提前量（毫秒）：距结尾剩这么多就开始顶部倒计时提示，数到 0 切下一集。
+     * 0=未配置。按 seriesKey 存 player_prefs（片头走剧集壳行，片尾只在播放器里用，不进库）。
+     */
+    private var outroSkipMs = 0L
+
+    /** 正在倒计时片尾的分集 id（-1=没有）；用户往回拖出片尾窗口时撤销 */
+    private var outroCountdownId = -1L
+
+    /** 已经为片尾切过集的分集 id：同一集只切一次，避免末帧反复触发 */
+    private var outroFiredId = 0L
+
+    /** 「跳过片头|片尾」按钮弹出的两行设置选择框显隐（上设置片头、下设置片尾） */
+    private var showSkipChooser by mutableStateOf(false)
+
+    /** 已配置片尾时的确认小面板显隐（改为当前剩余 / 清除 / 取消） */
+    private var showOutroConfirm by mutableStateOf(false)
+
     /** PlayerView 引用：用于设置字幕样式 */
     private var playerView: PlayerView? = null
 
@@ -340,6 +366,33 @@ class TvPlayerActivity : ComponentActivity() {
                             p.seekTo(jump)
                             positionMs = jump
                             toast = "已跳过片头"
+                        }
+                        // 跳过片尾：进入片尾窗口先在播放器上方倒计时提示
+                        // （与「已跳过片头」同一位置），数到 0 切下一集；每集只切一次。
+                        val outro = outroSkipMs
+                        if (outro > 0L && Prefs.skipIntroEnabled && durationMs > 0L && isPlaying) {
+                            val idx = currentEpisodeIndex()
+                            // 只有存在下一集才倒计时：末集留给播完自动提示，不弹无意义的倒数
+                            if (idx >= 0 && idx < episodes.size - 1) {
+                                val remain = durationMs - positionMs
+                                when {
+                                    remain > outro -> if (outroCountdownId == cur.id) {
+                                        // 用户往回拖出了片尾窗口：撤销倒计时提示
+                                        outroCountdownId = -1L
+                                        if (toast?.startsWith("即将跳过片尾") == true) toast = null
+                                    }
+                                    remain > 0L -> {
+                                        outroCountdownId = cur.id
+                                        toast = "即将跳过片尾 ${(remain + 999) / 1000}秒"
+                                    }
+                                    else -> if (outroCountdownId == cur.id && outroFiredId != cur.id) {
+                                        outroFiredId = cur.id
+                                        outroCountdownId = -1L
+                                        switchEpisode(episodes[idx + 1])
+                                        toast = null
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -737,6 +790,9 @@ class TvPlayerActivity : ComponentActivity() {
         endedEpisodeId = 0L
         prefetched = false
         adjacentPrefetched = false
+        // 片尾倒计时随每次装载复位：同一集重播、来回切集都要能重新倒数一次
+        outroCountdownId = -1L
+        outroFiredId = 0L
 
         // 云盘 scheme 地址需要先解析出真实视频 URL + 请求头再喂给播放器
         val gen = ++playGeneration
@@ -818,17 +874,22 @@ class TvPlayerActivity : ComponentActivity() {
         )
     }
 
-    /** 读剧集壳行的手动片头配置；同剧切集命中缓存直接复用 */
+    /** 读剧集壳行的手动片头配置 + player_prefs 里的片尾提前量；同剧切集命中缓存直接复用 */
     private suspend fun loadIntroConfig(seriesKey: String) {
         if (seriesKey.isBlank()) {
             introSkipMs = 0L
+            outroSkipMs = 0L
             introLoadedKey = null
             return
         }
         if (introLoadedKey == seriesKey) return
         introSkipMs = runCatching { repo.shellOf(seriesKey)?.introSkipMs ?: 0L }.getOrDefault(0L)
+        outroSkipMs = prefs?.getLong(outroKey(seriesKey), 0L) ?: 0L
         introLoadedKey = seriesKey
     }
+
+    /** 片尾配置在 player_prefs 里的键：按 seriesKey 存，全剧生效 */
+    private fun outroKey(seriesKey: String) = "outro_skip_$seriesKey"
 
     /** 「设片头」点击：未配置 → 写当前播放位置（>10 分钟拒绝）；已配置 → 弹确认小面板 */
     private fun onIntroClick() {
@@ -863,6 +924,51 @@ class TvPlayerActivity : ComponentActivity() {
             introLoadedKey = seriesKey
             toast = if (ms > 0L) "已设置跳过片头 ${fmtIntroMs(ms)}（全剧生效）" else "已清除片头设置"
         }
+    }
+
+    /** 「跳过片头|片尾」按钮：弹两行设置选择框（上面设置片头、下面设置片尾） */
+    private fun onSkipClick() {
+        val cur = current ?: return
+        if (cur.kind != com.chen.doudoutv.data.model.MediaKind.EPISODE || cur.seriesKey.isBlank()) return
+        showSkipChooser = true
+    }
+
+    /**
+     * 设置片尾：
+     * · 已配置 → 确认小面板（改为当前剩余 / 清除 / 取消）；
+     * · 未配置 → 把「当前位置到结尾」的剩余时长记为片尾提前量
+     *   （剩超过 10 分钟拒绝 —— 还没播到片尾；剩不到 3 秒拒绝 —— 没法看清倒计时）。
+     */
+    private fun onOutroOption() {
+        val cur = current ?: return
+        if (cur.kind != com.chen.doudoutv.data.model.MediaKind.EPISODE || cur.seriesKey.isBlank()) return
+        if (outroSkipMs > 0L) {
+            showOutroConfirm = true
+            return
+        }
+        val dur = durationMs
+        if (dur <= 0L) {
+            toast = "等拿到视频总时长后再设置"
+            return
+        }
+        val remain = dur - positionMs
+        if (remain > 600_000L) {
+            toast = "片尾位置超过 10 分钟，请播到片尾附近再设置"
+            return
+        }
+        if (remain < 3_000L) {
+            toast = "离结尾太近，往回退几秒再设置"
+            return
+        }
+        saveOutroSkip(cur.seriesKey, remain)
+    }
+
+    /** 写片尾提前量到 player_prefs（0=清除），同步落盘后刷新按钮文案 */
+    private fun saveOutroSkip(seriesKey: String, ms: Long) {
+        if (seriesKey.isBlank()) return
+        prefs?.edit()?.putLong(outroKey(seriesKey), ms)?.apply()
+        outroSkipMs = ms
+        toast = if (ms > 0L) "已设置跳过片尾 ${fmtIntroMs(ms)}（全剧生效）" else "已清除片尾设置"
     }
 
     /**
@@ -1449,15 +1555,16 @@ class TvPlayerActivity : ComponentActivity() {
                     subtitleBgAlpha = subtitleBgAlpha,
                     subtitleTextSize = subtitleTextSize,
                     hasEpisodes = episodes.isNotEmpty(),
-                    // 「设片头」按钮：剧集 + 全局开关开启才显示
-                    introVisible = Prefs.skipIntroEnabled &&
+                    // 「跳过片头|片尾」按钮：剧集 + 全局开关开启才显示
+                    skipVisible = Prefs.skipIntroEnabled &&
                         (current?.let {
                             it.kind == com.chen.doudoutv.data.model.MediaKind.EPISODE &&
                                 it.seriesKey.isNotBlank()
                         } == true),
                     introMs = introSkipMs,
+                    outroMs = outroSkipMs,
                     decodeLabel = decodeLabel(),
-                    onIntroClick = { onIntroClick() },
+                    onSkipClick = { onSkipClick() },
                     // 一级按钮：按确定展开/收起它的二级选项（同一个按钮再按一次收起）
                     onTabChange = {
                         // 展开选集时先把窗口对到当前集，否则看到的还是上一次那一段
@@ -1510,6 +1617,21 @@ class TvPlayerActivity : ComponentActivity() {
                 }
             }
 
+            // 「跳过片头|片尾」设置选择框：两行按钮，上面设置片头、下面设置片尾
+            if (showSkipChooser) {
+                TvSkipSettingDialog(
+                    onIntro = {
+                        showSkipChooser = false
+                        onIntroClick()
+                    },
+                    onOutro = {
+                        showSkipChooser = false
+                        onOutroOption()
+                    },
+                    onDismiss = { showSkipChooser = false }
+                )
+            }
+
             // 「设片头」已配置时的确认小面板：改为当前位置 / 清除 / 取消
             if (showIntroConfirm) {
                 TvIntroConfirmDialog(
@@ -1524,6 +1646,26 @@ class TvPlayerActivity : ComponentActivity() {
                     onClear = {
                         showIntroConfirm = false
                         saveIntroSkip(current?.seriesKey ?: "", 0L)
+                        tick++
+                    }
+                )
+            }
+
+            // 「设片尾」已配置时的确认小面板：改为当前剩余 / 清除 / 取消
+            if (showOutroConfirm) {
+                TvOutroConfirmDialog(
+                    outroMs = outroSkipMs,
+                    remainMs = (durationMs - positionMs).coerceAtLeast(0L),
+                    onDismiss = { showOutroConfirm = false },
+                    onUseCurrent = {
+                        showOutroConfirm = false
+                        val remain = durationMs - positionMs
+                        if (remain > 0L) saveOutroSkip(current?.seriesKey ?: "", remain)
+                        tick++
+                    },
+                    onClear = {
+                        showOutroConfirm = false
+                        saveOutroSkip(current?.seriesKey ?: "", 0L)
                         tick++
                     }
                 )
@@ -1648,14 +1790,16 @@ private fun TvFunctionPanel(
     subtitleBgAlpha: Float,
     subtitleTextSize: Float,
     hasEpisodes: Boolean,
-    /** 「设片头」按钮显隐：剧集 + 全局开关开启 */
-    introVisible: Boolean,
-    /** 当前已配置的片头时长（毫秒），决定按钮文案 */
+    /** 「跳过片头|片尾」按钮显隐：剧集 + 全局开关开启 */
+    skipVisible: Boolean,
+    /** 已配置的片头时长（毫秒），0=未配置 */
     introMs: Long,
+    /** 已配置的片尾提前量（毫秒），0=未配置；与片头都配置时按钮分上下两层 */
+    outroMs: Long,
     /** FongMi 内核当前解码方式标签（经典内核传 null 不显示） */
     decodeLabel: String? = null,
-    /** 「设片头」点击：直接执行 / 弹确认小面板，不是二级标签 */
-    onIntroClick: () -> Unit,
+    /** 「跳过片头|片尾」点击：弹两行设置选择框（不是二级标签） */
+    onSkipClick: () -> Unit,
     onTabChange: (TvPanelTab) -> Unit,
     onSpeed: (Float) -> Unit,
     onTrack: (TvTrack) -> Unit,
@@ -1665,14 +1809,30 @@ private fun TvFunctionPanel(
     onEpisodeWindow: (Int) -> Unit,
     onSubtitleStyle: (bgAlpha: Float, textSize: Float) -> Unit
 ) {
-    // tab 为 null = 工具栏只显示一级按钮；焦点要落在按钮行的第一个上，
-    // 展开某个功能后焦点留在该按钮，按 ↓ 才进二级选项。
+    // tab 为 null = 工具栏只显示一级按钮。焦点规则：
+    //   · 刚打开工具栏 → 行首第一颗；
+    //   · 展开某个功能 → 焦点停在该按钮上；
+    //   · 收起二级（返回 / 选完一项）→ 回到刚才那个按钮，而不是跳回行首。
     val tabFocus = remember { FocusRequester() }
     val rowFocus = remember { FocusRequester() }
+    val firstChipFocus = remember { FocusRequester() }
+    val lastChipFocus = remember { FocusRequester() }
     val firstTab = TvPanelTab.entries.first()
+    var lastTab by remember { mutableStateOf<TvPanelTab?>(null) }
+    // 焦点当前停在一级行第几颗（0 起）：行首按 ← 跳行尾、行尾按 → 跳行首用
+    var focusedChip by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(tab) {
-        runCatching { (if (tab == null) rowFocus else tabFocus).requestFocus() }
+        if (tab != null) lastTab = tab
+        runCatching {
+            if (tab != null || lastTab != null) tabFocus.requestFocus() else rowFocus.requestFocus()
+        }
     }
+    // 一级行参与焦点的按钮总数（软硬解标签不占焦点位）
+    val chipCount =
+        (if (hasEpisodes) 2 else 0) + (if (skipVisible) 1 else 0) + TvPanelTab.entries.size
+    // 每颗按钮一个 bring-into-view 请求器：焦点移到屏幕外的按钮时把整行「抽屉式」滚出来
+    val bringers = remember(chipCount) { List(chipCount) { BringIntoViewRequester() } }
 
     Column(
         Modifier
@@ -1687,42 +1847,107 @@ private fun TvFunctionPanel(
             .padding(start = 56.dp, end = 56.dp, top = 46.dp, bottom = 30.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 第一行：上一集 / 下一集 + 一级标签（倍速、字幕…），统一在同一行
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (hasEpisodes) {
-                TvChip(
-                    text = "上一集",
-                    selected = false,
-                    modifier = if (tab == null) Modifier.focusRequester(rowFocus) else Modifier,
-                    onClick = onPrevEpisode
-                )
-                TvChip(text = "下一集", selected = false, onClick = onNextEpisode)
+        // 第一行：上一集 / 下一集 + 一级标签（倍速、字幕…），统一在同一行。
+        // 按钮多到超出屏幕时整行横向滚动（焦点带出 = 抽屉滚出效果），
+        // 行首按 ← 直接跳行尾、行尾按 → 直接跳行首，不用从头一下一下按过来。
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            var chipIndex = -1
+            /** 本行下一颗按钮的公共修饰：记录焦点位置 + 滚出屏幕时带出 + 首尾循环焦点器 */
+            fun chipMod(): Modifier {
+                chipIndex++
+                val i = chipIndex
+                return Modifier
+                    .bringIntoViewRequester(bringers[i])
+                    .onFocusChanged { st ->
+                        if (st.isFocused) {
+                            focusedChip = i
+                            scope.launch { bringers[i].bringIntoView() }
+                        }
+                    }
+                    .then(if (i == 0) Modifier.focusRequester(firstChipFocus) else Modifier)
+                    .then(if (i == chipCount - 1) Modifier.focusRequester(lastChipFocus) else Modifier)
             }
-            TvPanelTab.entries.forEach { t ->
-                // 「设片头」：插在「倍速」前的直接执行按钮（不展开二级）
-                if (introVisible && t == TvPanelTab.SPEED) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key.nativeKeyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT ->
+                                if (focusedChip <= 0) {
+                                    runCatching { lastChipFocus.requestFocus() }
+                                    true
+                                } else false
+                            KeyEvent.KEYCODE_DPAD_RIGHT ->
+                                if (focusedChip >= chipCount - 1) {
+                                    runCatching { firstChipFocus.requestFocus() }
+                                    true
+                                } else false
+                            else -> false
+                        }
+                    },
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (hasEpisodes) {
+                    val rowMod =
+                        if (tab == null && lastTab == null) Modifier.focusRequester(rowFocus)
+                        else Modifier
                     TvChip(
-                        text = if (introMs > 0L) "片头 ${fmtIntroMs(introMs)}" else "设片头",
+                        text = "上一集",
                         selected = false,
-                        onClick = onIntroClick
+                        modifier = chipMod().then(rowMod),
+                        onClick = onPrevEpisode
+                    )
+                    TvChip(
+                        text = "下一集",
+                        selected = false,
+                        modifier = chipMod(),
+                        onClick = onNextEpisode
                     )
                 }
-                val selected = t == tab
-                val focusModifier = when {
-                    selected -> Modifier.focusRequester(tabFocus)
-                    tab == null && !hasEpisodes && t == firstTab -> Modifier.focusRequester(rowFocus)
-                    else -> Modifier
+                TvPanelTab.entries.forEach { t ->
+                    // 「跳过片头|片尾」：插在「倍速」前的直接执行按钮（弹设置选择框，不展开二级）。
+                    // 片头 + 片尾都配置时分上下两层各带时间，总高与其他按钮一致。
+                    if (skipVisible && t == TvPanelTab.SPEED) {
+                        val (line1, line2) = when {
+                            introMs > 0L && outroMs > 0L ->
+                                "片头 ${fmtIntroMs(introMs)}" to "片尾 ${fmtIntroMs(outroMs)}"
+                            introMs > 0L -> "片头 ${fmtIntroMs(introMs)}" to null
+                            outroMs > 0L -> "片尾 ${fmtIntroMs(outroMs)}" to null
+                            else -> "跳过片头|片尾" to null
+                        }
+                        TvChip(
+                            text = line1,
+                            text2 = line2,
+                            selected = false,
+                            modifier = chipMod(),
+                            onClick = onSkipClick
+                        )
+                    }
+                    val selected = t == tab
+                    val focusModifier = when {
+                        selected -> Modifier.focusRequester(tabFocus)
+                        // 收起二级后焦点回到刚才那个功能按钮（不回行首）
+                        tab == null && lastTab == t -> Modifier.focusRequester(tabFocus)
+                        tab == null && lastTab == null && !hasEpisodes && t == firstTab ->
+                            Modifier.focusRequester(rowFocus)
+                        else -> Modifier
+                    }
+                    TvChip(
+                        text = t.label,
+                        selected = selected,
+                        modifier = chipMod().then(focusModifier),
+                        onClick = { onTabChange(t) }
+                    )
                 }
-                TvChip(
-                    text = t.label,
-                    selected = selected,
-                    modifier = focusModifier,
-                    onClick = { onTabChange(t) }
-                )
             }
-            // 软硬解标签：FongMi 内核才显示，推到最右边
+            // 软硬解标签：FongMi 内核才显示，推到最右边（不参与滚动与焦点）
             decodeLabel?.let { label ->
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier
                         .background(Color.White.copy(alpha = 0.14f), Radius.Pill)
@@ -1889,6 +2114,104 @@ private fun TvIntroConfirmDialog(
     }
 }
 
+/**
+ * 「跳过片头|片尾」设置选择框（遥控器焦点）：两行两个按钮，
+ * 上面「设置片头」、下面「设置片尾」，各走自己的设置 / 确认流程。
+ */
+@Composable
+private fun TvSkipSettingDialog(
+    onIntro: () -> Unit,
+    onOutro: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .width(440.dp)
+                    .clip(Radius.Lg)
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), Radius.Lg)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    "跳过片头 / 片尾",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvChip(
+                        text = "设置片头",
+                        selected = false,
+                        modifier = Modifier.fillMaxWidth().focusRequester(first),
+                        onClick = onIntro
+                    )
+                    TvChip(
+                        text = "设置片尾",
+                        selected = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onOutro
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 「跳过片尾」确认小面板（遥控器焦点）：改为当前剩余 / 清除 / 取消。
+ * 只在已配置时由设置选择框的「设置片尾」弹出。
+ */
+@Composable
+private fun TvOutroConfirmDialog(
+    outroMs: Long,
+    remainMs: Long,
+    onDismiss: () -> Unit,
+    onUseCurrent: () -> Unit,
+    onClear: () -> Unit
+) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .width(640.dp)
+                    .clip(Radius.Lg)
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), Radius.Lg)
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    "跳过片尾：已设置 ${fmtIntroMs(outroMs)}（全剧生效）",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvChip(
+                        text = if (remainMs > 0L) "改为当前剩余 ${fmtIntroMs(remainMs)}" else "改为当前位置",
+                        selected = false,
+                        modifier = Modifier.focusRequester(first),
+                        onClick = onUseCurrent
+                    )
+                    TvChip(text = "清除", selected = false, onClick = onClear)
+                    TvChip(text = "取消", selected = false, onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TvHint(text: String) {
     Text(
@@ -1904,6 +2227,12 @@ private fun TvChip(
     text: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    /**
+     * 第二行文案：非空时按钮分上下两层显示（「片头 00:30 / 片尾 00:05」）。
+     * 两行各按 12sp 行高排（2 × 12sp = 24sp），加上下 9dp 内边距后
+     * 与单行（bodyLarge 行高 24sp + 同样内边距）总高一致，不撑高整行。
+     */
+    text2: String? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1932,18 +2261,45 @@ private fun TvChip(
             }
             .padding(horizontal = 18.dp, vertical = 9.dp)
     ) {
-        Text(
-            text,
-            color = when {
-                focused -> Color.Black
-                selected -> Color.White
-                else -> Color.White.copy(alpha = 0.88f)
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        val color = when {
+            focused -> Color.Black
+            selected -> Color.White
+            else -> Color.White.copy(alpha = 0.88f)
+        }
+        val weight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal
+        if (text2 == null) {
+            Text(
+                text,
+                color = color,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = weight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            Column {
+                Text(
+                    text,
+                    color = color,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = weight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text2,
+                    color = color,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = weight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

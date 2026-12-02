@@ -195,7 +195,7 @@
                 <TextView
                     android:id="@+id/doudou_intro_skip"
                     style="@style/PlayerPill"
-                    android:text="设片头"
+                    android:text="片头|片尾"
                     android:visibility="gone" />
 
                 <TextView

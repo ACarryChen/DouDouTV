@@ -20,6 +20,47 @@ fun MediaEntity.episodeLabel(): String = when {
 }
 
 /**
+ * 按剧集名称排序（详情页升 / 降序按钮，双端共用）。
+ *
+ * 数字段按数值比较（"第 2 集" 排在 "第 10 集" 前面），纯字符串比会把
+ * E2 排到 E10 后面；大小写不敏感。等名保持原相对顺序（sortedWith 稳定）。
+ */
+fun List<MediaEntity>.sortedByEpisodeName(ascending: Boolean): List<MediaEntity> {
+    val cmp = Comparator<MediaEntity> { a, b -> naturalCompare(a.episodeLabel(), b.episodeLabel()) }
+    return if (ascending) sortedWith(cmp) else sortedWith(cmp.reversed())
+}
+
+/** 自然序字符串比较：连续数字段整体按数值比，其余逐字符比（忽略大小写） */
+private fun naturalCompare(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        val ca = a[i]
+        val cb = b[j]
+        if (ca.isDigit() && cb.isDigit()) {
+            var ie = i
+            while (ie < a.length && a[ie].isDigit()) ie++
+            var je = j
+            while (je < b.length && b[je].isDigit()) je++
+            // 去前导零后先比位数，再比字面（10 > 2 但 02 == 2）
+            val na = a.substring(i, ie).trimStart('0')
+            val nb = b.substring(j, je).trimStart('0')
+            if (na.length != nb.length) return na.length - nb.length
+            val c = na.compareTo(nb)
+            if (c != 0) return c
+            i = ie
+            j = je
+        } else {
+            val c = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+            if (c != 0) return c
+            i++
+            j++
+        }
+    }
+    return (a.length - i) - (b.length - j)
+}
+
+/**
  * 「继续观看」卡的主标题：分集行显示所属剧名（parentTitle 由查询层补），
  * 拿不到壳行时退回分集名，至少不至于空着。
  */

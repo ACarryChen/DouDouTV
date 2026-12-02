@@ -231,6 +231,11 @@ class PhonePlayerActivity : ComponentActivity() {
     private var showSubtitleStyleDialog by mutableStateOf(false)
     private var showEpisodeDialog by mutableStateOf(false)
 
+    /** 片头|片尾 弹框门控：与字幕/选集弹框同档样式 */
+    private var showSkipChooser by mutableStateOf(false)
+    private var showIntroConfig by mutableStateOf(false)
+    private var showOutroConfig by mutableStateOf(false)
+
     /** 当前剧集的全部分集，用于选集/上下集 */
     private var episodeList by mutableStateOf<List<MediaEntity>>(emptyList())
 
@@ -261,6 +266,20 @@ class PhonePlayerActivity : ComponentActivity() {
 
     /** 500ms 轮询：检查是否该跳片头 */
     private var skipJob: Job? = null
+
+    // ---------- 跳过片尾 ----------
+
+    /**
+     * 剧集片尾提前量（毫秒）：距结尾剩这么多就开始顶部倒计时提示，数到 0 切下一集。
+     * 0=未配置。按 seriesKey 存 player_prefs（片头走剧集壳行，片尾只在播放器里用，不进库）。
+     */
+    private var outroSkipMs = 0L
+
+    /** 正在倒计时片尾的分集 id（-1=没有）；用户往回拖出片尾窗口时撤销 */
+    private var outroCountdownId = -1L
+
+    /** 已经为片尾切过集的分集 id：同一集只切一次，避免末帧反复触发 */
+    private var outroFiredId = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -363,6 +382,40 @@ class PhonePlayerActivity : ComponentActivity() {
                         }
                     )
                 }
+
+                if (showSkipChooser) {
+                    SkipChooserDialog(
+                        onDismiss = { showSkipChooser = false },
+                        onPickIntro = { showSkipChooser = false; onIntroOption() },
+                        onPickOutro = { showSkipChooser = false; onOutroOption() }
+                    )
+                }
+
+                if (showIntroConfig) {
+                    val pos = player?.currentPosition ?: 0L
+                    val seriesKey = current?.seriesKey ?: ""
+                    IntroConfigDialog(
+                        currentMs = introSkipMs,
+                        curPosMs = pos,
+                        onDismiss = { showIntroConfig = false },
+                        onSetCur = { showIntroConfig = false; if (pos > 0L) saveIntroSkip(seriesKey, pos) },
+                        onClear = { showIntroConfig = false; saveIntroSkip(seriesKey, 0L) }
+                    )
+                }
+
+                if (showOutroConfig) {
+                    val p = player
+                    val pos = p?.currentPosition ?: 0L
+                    val remain = (p?.duration ?: 0L) - pos
+                    val seriesKey = current?.seriesKey ?: ""
+                    OutroConfigDialog(
+                        currentMs = outroSkipMs,
+                        curRemainMs = remain,
+                        onDismiss = { showOutroConfig = false },
+                        onSetCur = { showOutroConfig = false; if (remain > 0L) saveOutroSkip(seriesKey, remain) },
+                        onClear = { showOutroConfig = false; saveOutroSkip(seriesKey, 0L) }
+                    )
+                }
             }
         }
 
@@ -426,7 +479,7 @@ class PhonePlayerActivity : ComponentActivity() {
         episodesView?.setOnClickListener {
             if (episodeList.isNotEmpty()) showEpisodeDialog = true
         }
-        introView?.setOnClickListener { onIntroClick() }
+        introView?.setOnClickListener { onSkipClick() }
         lockView?.setOnClickListener { setScreenLocked(!screenLocked) }
         view.controllerAutoShow = false
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
@@ -1040,10 +1093,11 @@ class PhonePlayerActivity : ComponentActivity() {
         return episodeList.indexOfFirst { it.id == cur.id }
     }
 
-    /** 读剧集壳行的手动片头配置；同剧切集命中缓存直接复用 */
+    /** 读剧集壳行的手动片头配置 + player_prefs 里的片尾提前量；同剧切集命中缓存直接复用 */
     private suspend fun loadIntroConfig(seriesKey: String) {
         if (seriesKey.isBlank()) {
             introSkipMs = 0L
+            outroSkipMs = 0L
             introLoadedKey = null
             return
         }
@@ -1051,38 +1105,63 @@ class PhonePlayerActivity : ComponentActivity() {
         introSkipMs = runCatching {
             MediaRepository(this).shellOf(seriesKey)?.introSkipMs ?: 0L
         }.getOrDefault(0L)
+        outroSkipMs = prefs.getLong(outroKey(seriesKey), 0L)
         introLoadedKey = seriesKey
     }
 
-    /** 「设片头」按钮：全局开关 + 剧集才显示；文案随配置变化 */
+    /** 片尾配置在 player_prefs 里的键：按 seriesKey 存，全剧生效 */
+    private fun outroKey(seriesKey: String) = "outro_skip_$seriesKey"
+
+    /**
+     * 「片头|片尾」按钮：全局开关 + 剧集才显示；文案随配置变化。
+     * 片头显示绝对跳过时点；片尾显示绝对时间点（duration − 提前量），
+     * duration 尚未拿到时 fallback 显示剩余提前量。
+     * 片头 + 片尾都配置时分上下两层各带时间（10sp 两行）。
+     */
     private fun updateIntroButton() {
         val cur = current
         val isSeries = cur != null && cur.kind == MediaKind.EPISODE && cur.seriesKey.isNotBlank()
         introView?.visibility =
             if (Prefs.skipIntroEnabled && isSeries) View.VISIBLE else View.GONE
-        introView?.text = if (introSkipMs > 0L) "片头 ${fmtIntroMs(introSkipMs)}" else "设片头"
+        val hasIntro = introSkipMs > 0L
+        val hasOutro = outroSkipMs > 0L
+        val durMs = player?.duration ?: 0L
+        val outroAbsMs = if (durMs > outroSkipMs) durMs - outroSkipMs else 0L
+        introView?.text = when {
+            hasIntro && hasOutro -> {
+                val outroText = if (outroAbsMs > 0L) fmtIntroMs(outroAbsMs)
+                else fmtIntroMs(outroSkipMs)
+                "片头 ${fmtIntroMs(introSkipMs)}\n片尾 $outroText"
+            }
+            hasIntro -> "片头 ${fmtIntroMs(introSkipMs)}"
+            hasOutro -> {
+                if (outroAbsMs > 0L) "片尾 ${fmtIntroMs(outroAbsMs)}"
+                else "片尾 ${fmtIntroMs(outroSkipMs)}"
+            }
+            else -> "片头|片尾"
+        }
+        introView?.textSize = if (hasIntro && hasOutro) 10f else 13f
+    }
+
+    /** 「片头|片尾」点击：弹 Compose AlertDialog（与字幕弹框同样式），让用户选片头或片尾 */
+    private fun onSkipClick() {
+        val cur = current ?: return
+        if (cur.kind != MediaKind.EPISODE || cur.seriesKey.isBlank()) return
+        showSkipChooser = true
     }
 
     /**
-     * 「设片头」点击：
+     * 设置片头：
      * · 未配置 → 把当前播放位置写为片头终点（>10 分钟拒绝）；
-     * · 已配置 → 弹小面板：改为当前位置 / 清除 / 取消。
+     * · 已配置 → 弹 Compose AlertDialog（改为当前位置 / 清除 / 取消）。
      */
-    private fun onIntroClick() {
+    private fun onIntroOption() {
         val p = player ?: return
         val cur = current ?: return
         if (cur.kind != MediaKind.EPISODE || cur.seriesKey.isBlank()) return
         val pos = p.currentPosition
         if (introSkipMs > 0L) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("跳过片头")
-                .setMessage("当前已设置 ${fmtIntroMs(introSkipMs)}（全剧生效）")
-                .setPositiveButton(
-                    if (pos > 0L) "改为当前位置 ${fmtIntroMs(pos)}" else "改为当前位置"
-                ) { _, _ -> if (pos > 0L) saveIntroSkip(cur.seriesKey, pos) }
-                .setNeutralButton("清除") { _, _ -> saveIntroSkip(cur.seriesKey, 0L) }
-                .setNegativeButton("取消", null)
-                .show()
+            showIntroConfig = true
             return
         }
         if (pos > 600_000L) {
@@ -1094,6 +1173,48 @@ class PhonePlayerActivity : ComponentActivity() {
             return
         }
         saveIntroSkip(cur.seriesKey, pos)
+    }
+
+    /**
+     * 设置片尾：
+     * · 已配置 → 弹 Compose AlertDialog（改为当前剩余 / 清除 / 取消）；
+     * · 未配置 → 把「当前位置到结尾」的剩余时长记为片尾提前量
+     *   （剩超过 10 分钟拒绝 —— 还没播到片尾；剩不到 3 秒拒绝 —— 看不清倒计时）。
+     */
+    private fun onOutroOption() {
+        val p = player ?: return
+        val cur = current ?: return
+        if (cur.kind != MediaKind.EPISODE || cur.seriesKey.isBlank()) return
+        val pos = p.currentPosition
+        val dur = p.duration
+        if (outroSkipMs > 0L) {
+            showOutroConfig = true
+            return
+        }
+        if (dur <= 0L) {
+            toastState = "等拿到视频总时长后再设置"
+            return
+        }
+        val remain = dur - pos
+        if (remain > 600_000L) {
+            toastState = "片尾位置超过 10 分钟，请播到片尾附近再设置"
+            return
+        }
+        if (remain < 3_000L) {
+            toastState = "离结尾太近，往回退几秒再设置"
+            return
+        }
+        saveOutroSkip(cur.seriesKey, remain)
+    }
+
+    /** 写片尾提前量到 player_prefs（0=清除），同步落盘后刷新按钮文案 */
+    private fun saveOutroSkip(seriesKey: String, ms: Long) {
+        if (seriesKey.isBlank()) return
+        prefs.edit().putLong(outroKey(seriesKey), ms).apply()
+        outroSkipMs = ms
+        updateIntroButton()
+        toastState = if (ms > 0L) "已设置跳过片尾 ${fmtIntroMs(ms)}（全剧生效）"
+        else "已清除片尾设置"
     }
 
     /** 写片头时长到剧集壳行（0=清除），成功后刷新按钮文案 */
@@ -1138,6 +1259,36 @@ class PhonePlayerActivity : ComponentActivity() {
                     p.seekTo(jump)
                     toastState = "已跳过片头"
                 }
+                // 跳过片尾：进入片尾窗口先在播放器上方倒计时提示
+                // （与「已跳过片头」同一位置），数到 0 切下一集；每集只切一次。
+                val dur = p.duration
+                val outro = outroSkipMs
+                if (outro > 0L && Prefs.skipIntroEnabled && dur > 0L && p.isPlaying &&
+                    cur.kind == MediaKind.EPISODE
+                ) {
+                    val idx = episodeIndex()
+                    // 只有存在下一集才倒计时：末集留给播完自动提示，不弹无意义的倒数
+                    if (idx >= 0 && idx < episodeList.size - 1) {
+                        val remain = dur - p.currentPosition
+                        when {
+                            remain > outro -> if (outroCountdownId == cur.id) {
+                                // 用户往回拖出了片尾窗口：撤销倒计时提示
+                                outroCountdownId = -1L
+                                if (toastState?.startsWith("即将跳过片尾") == true) toastState = null
+                            }
+                            remain > 0L -> {
+                                outroCountdownId = cur.id
+                                toastState = "即将跳过片尾 ${(remain + 999) / 1000}秒"
+                            }
+                            else -> if (outroCountdownId == cur.id && outroFiredId != cur.id) {
+                                outroFiredId = cur.id
+                                outroCountdownId = -1L
+                                playNext()
+                                toastState = null
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1167,6 +1318,9 @@ class PhonePlayerActivity : ComponentActivity() {
         endedEpisodeId = 0L
         // 新一集的死链重试闸门重新打开
         deadStatusRetriedId = 0L
+        // 片尾倒计时随每次切集复位：同一集重播、来回切集都要能重新倒数一次
+        outroCountdownId = -1L
+        outroFiredId = 0L
 
         // 云盘 scheme 地址需要先解析出真实视频 URL + 请求头再喂给播放器
         val gen = ++playGeneration
@@ -2008,6 +2162,145 @@ private fun EpisodeDialog(
                                 style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                }
+            }
+        }
+    )
+}
+
+/** 第一级选择框：设置片头 / 设置片尾（样式同字幕弹框） */
+@Composable
+private fun SkipChooserDialog(
+    onDismiss: () -> Unit,
+    onPickIntro: () -> Unit,
+    onPickOutro: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        containerColor = AppColors.Surface,
+        title = { Text("片头 / 片尾", color = AppColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(Radius.Md)
+                        .background(AppColors.SurfaceHi)
+                        .clickable(onClick = onPickIntro)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "设置片头",
+                        color = AppColors.TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("›", color = AppColors.TextTertiary,
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(Radius.Md)
+                        .background(AppColors.SurfaceHi)
+                        .clickable(onClick = onPickOutro)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "设置片尾",
+                        color = AppColors.TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("›", color = AppColors.TextTertiary,
+                        style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    )
+}
+
+/** 片头已配置时的二次确认弹框 */
+@Composable
+private fun IntroConfigDialog(
+    currentMs: Long,
+    curPosMs: Long,
+    onDismiss: () -> Unit,
+    onSetCur: () -> Unit,
+    onClear: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onClear) { Text("清除") } },
+        containerColor = AppColors.Surface,
+        title = { Text("跳过片头", color = AppColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "当前已设置 ${fmtIntroMs(currentMs)}（全剧生效）",
+                    color = AppColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(Radius.Md)
+                        .background(AppColors.SurfaceHi)
+                        .clickable(onClick = onSetCur)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (curPosMs > 0L) "改为当前位置 ${fmtIntroMs(curPosMs)}" else "改为当前位置",
+                        color = AppColors.Brand,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+    )
+}
+
+/** 片尾已配置时的二次确认弹框 */
+@Composable
+private fun OutroConfigDialog(
+    currentMs: Long,
+    curRemainMs: Long,
+    onDismiss: () -> Unit,
+    onSetCur: () -> Unit,
+    onClear: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onClear) { Text("清除") } },
+        containerColor = AppColors.Surface,
+        title = { Text("跳过片尾", color = AppColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "当前已设置 ${fmtIntroMs(currentMs)}（全剧生效）",
+                    color = AppColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(Radius.Md)
+                        .background(AppColors.SurfaceHi)
+                        .clickable(onClick = onSetCur)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (curRemainMs > 0L) "改为当前剩余 ${fmtIntroMs(curRemainMs)}" else "改为当前位置",
+                        color = AppColors.Brand,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
             }
         }
