@@ -344,14 +344,22 @@ object Prefs {
      * core 不认得具体 tab，也就不跟着 UI 枚举一起改。顺序表存全部四个（含隐藏的，
      * 这样取消隐藏后还回到原位），隐藏集单独存；读时按顺序表过滤掉隐藏的即得可见 tab。
      */
-    private val defaultNavTabs = listOf("Home", "Browse", "Mine", "Search")
+    private val defaultNavTabs = listOf("Live", "Home", "Browse", "Mine", "Search")
 
-    /** 全部四个 tab 的排列顺序（含隐藏的）；旧数据缺项时按默认顺序补齐，保证四个都在。 */
+    /** 全部 tab 的排列顺序（含隐藏的）；旧数据缺项时按默认顺序补齐。直播固定钉在首页左边。 */
     fun navTabOrder(): List<String> {
         val raw = sp.getString(KEY_NAV_TAB_ORDER, "").orEmpty()
-        if (raw.isBlank()) return defaultNavTabs
-        val saved = raw.split(",").filter { it in defaultNavTabs }.distinct()
-        return saved + defaultNavTabs.filter { it !in saved }
+        val base = if (raw.isBlank()) defaultNavTabs else {
+            val saved = raw.split(",").filter { it in defaultNavTabs }.distinct()
+            saved + defaultNavTabs.filter { it !in saved }
+        }
+        // 旧数据是四颗 tab 时代的顺序（Live 会补到尾部），读的时候把直播挪回首页前面
+        return if (base.contains("Live") && base.contains("Home")) {
+            base.toMutableList().apply {
+                remove("Live")
+                add(indexOf("Home"), "Live")
+            }
+        } else base
     }
 
     fun navTabHidden(): Set<String> =

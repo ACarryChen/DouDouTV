@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
@@ -72,6 +73,7 @@ import com.chen.doudoutv.ui.theme.Motion
 
 internal sealed interface PhoneRoute {
     data object Home : PhoneRoute
+    data object Live : PhoneRoute
     data object Sources : PhoneRoute
     data object Settings : PhoneRoute
     data object Search : PhoneRoute
@@ -83,6 +85,7 @@ internal sealed interface PhoneRoute {
 }
 
 internal enum class PhoneTab(val label: String, val icon: ImageVector) {
+    LIVE("直播", Icons.Filled.LiveTv),
     HOME("媒体库", Icons.Filled.Home),
     SOURCES("来源", Icons.Filled.Storage),
     SETTINGS("设置", Icons.Filled.Settings)
@@ -130,6 +133,7 @@ fun PhoneApp(vm: LibraryViewModel) {
     }
 
     val currentTab = when (navStack.last()) {
+        is PhoneRoute.Live -> PhoneTab.LIVE
         is PhoneRoute.Home, is PhoneRoute.Detail, is PhoneRoute.Search, is PhoneRoute.Genre, is PhoneRoute.Category, is PhoneRoute.CategoryList -> PhoneTab.HOME
         is PhoneRoute.Sources -> PhoneTab.SOURCES
         is PhoneRoute.Settings -> PhoneTab.SETTINGS
@@ -180,6 +184,18 @@ fun PhoneApp(vm: LibraryViewModel) {
                         modifier = Modifier.fillMaxSize()
                     ) { target ->
                         when (target) {
+                            is PhoneRoute.Live -> PhoneLiveScreen(
+                                vm = vm,
+                                onPlay = { group, channel, sourceUrl, sourceName ->
+                                    context.startActivity(
+                                        com.chen.doudoutv.player.PhoneLivePlayerActivity.intent(
+                                            context, group, channel, sourceUrl, sourceName
+                                        )
+                                    )
+                                },
+                                onGoSources = { resetTo(PhoneRoute.Sources) }
+                            )
+
                             is PhoneRoute.Home -> HomeScreen(
                                 vm = vm,
                                 isTv = false,
@@ -306,6 +322,7 @@ fun PhoneApp(vm: LibraryViewModel) {
 }
 
 private fun PhoneTab.route(): PhoneRoute = when (this) {
+    PhoneTab.LIVE -> PhoneRoute.Live
     PhoneTab.HOME -> PhoneRoute.Home
     PhoneTab.SOURCES -> PhoneRoute.Sources
     PhoneTab.SETTINGS -> PhoneRoute.Settings

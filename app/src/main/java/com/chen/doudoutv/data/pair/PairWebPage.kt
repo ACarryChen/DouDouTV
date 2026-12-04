@@ -94,6 +94,7 @@ input:focus, select:focus { outline: none; border-color: #4F8CFF; }
         <div class="seg" id="seg">
           <button type="button" data-kind="EMBY">Emby 服务器</button>
           <button type="button" data-kind="TVBOX">TVBox 接口</button>
+          <button type="button" data-kind="LIVE">直播源</button>
         </div>
       </div>
 
@@ -105,7 +106,7 @@ input:focus, select:focus { outline: none; border-color: #4F8CFF; }
       <div class="field">
         <label for="location">地址</label>
         <input id="location" type="text" autocomplete="off" placeholder="http://192.168.1.10:8096">
-        <div class="hint">Emby 填服务器地址；TVBox 填配置 JSON 地址。没写 http 会自动补。</div>
+        <div class="hint" id="locHint">Emby 填服务器地址；TVBox 填配置 JSON 地址。没写 http 会自动补。</div>
       </div>
 
       <div id="cred">
@@ -203,6 +204,10 @@ function setKind(value) {
   }
   el('cred').hidden = value !== 'EMBY';
   if (value !== 'EMBY') { el('username').value = ''; el('password').value = ''; }
+  // 地址说明随类型联动；Emby / TVBox 沿用同一句原文
+  el('locHint').textContent = value === 'LIVE'
+    ? '直播源填 m3u8 / txt / json 频道列表链接；没写 http 会自动补。'
+    : 'Emby 填服务器地址；TVBox 填配置 JSON 地址。没写 http 会自动补。';
 }
 
 function select(src) {

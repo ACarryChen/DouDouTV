@@ -110,6 +110,21 @@
             android:screenOrientation="landscape"
             android:theme="@style/Theme.DouDouTv.Fullscreen" />
 
+        <!-- 直播播放器（遥控器交互、固定横屏） -->
+        <activity
+            android:name=".player.LivePlayerActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.DouDouTv.Fullscreen" />
+
+        <!-- 手机端直播播放器（触摸、自适应方向） -->
+        <activity
+            android:name=".player.PhoneLivePlayerActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.DouDouTv.Fullscreen" />
+
     </application>
 
 </manifest>

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.chen.doudoutv.core.LiveSourcePrefs
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.data.scrape.ScrapeStrategy
 import com.chen.doudoutv.data.MediaRepository
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -292,6 +294,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             // 没被选中的来源一概不碰（当前来源是 Emby 时这里直接返回）。
             repo.warmUpTvBoxSpider(Prefs.homeSourceId)
         }
+        // 旧版直播页「添加直播源」弹窗把自定义源写在 LiveSourcePrefs（SharedPreferences），
+        // 来源页读的是 Room —— 老用户加过的直播源在来源页一张卡片都看不到。
+        // 启动时把它们一次性迁入 Room 的 LIVE 来源（按地址去重、只增不删，幂等可重复跑）。
+        viewModelScope.launch { migrateLegacyLiveSources() }
         // 冷启动里这三件小事串成一条顺序跑：以前各自一个 launch，
         // 和壳预热、首页线路加载同时抢 IO，启动那几秒全在一起排队
         viewModelScope.launch {
@@ -1032,6 +1038,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 scanFetched = c
                 scanMessage = "${source.name}：$c"
             }
+            // 直播源不参与媒体同步（直播页直接消费地址），同步计数恒为 0
+            SourceKind.LIVE -> 0
         }
         // 取证锚点：同步条数只进界面状态、不落 logcat，排查「拉全没」时无据可查；这里补一行（不改逻辑）
         Log.i("MediaSync", "${source.name} [$mode${if (force) "/强制" else ""}] 同步 $count 条")
@@ -1373,6 +1381,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun scanOne(source: SourceEntity) {
         if (scanning) return
+        // 直播源没有媒体条目可拉，点「刷新」直接给出明确反馈而不是「无内容」
+        if (source.kind == SourceKind.LIVE) {
+            message = "直播源已就绪，无需同步"
+            return
+        }
         viewModelScope.launch {
             scanning = true
             _syncingSourceIds[source.id] = true
@@ -1509,6 +1522,74 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 按 TVBox 响应结构统一判断进入分类列表还是详情页 */
     suspend fun resolveTvBoxRoute(id: Long): MediaRepository.TvBoxRoute? = repo.resolveTvBoxRoute(id)
+
+    /**
+     * 直播页首次进入时主动从已配置的 TVBox 来源里挖 live 字段。
+     * 用户没手动配过直播源、但 TVBox 配置带了 live 时，靠它自动接上（不依赖配置下载时机）。
+     */
+    suspend fun tvBoxLiveUrl(): String? = repo.allSources().firstNotNullOfOrNull { src ->
+        if (src.kind != SourceKind.TVBOX) return@firstNotNullOfOrNull null
+        runCatching { TvBoxClient.extractLive(src.location) }.getOrNull()
+    }
+
+    /** 所有 TVBox 来源配置里 live / lives 字段的全部地址，去重保序 */
+    suspend fun tvBoxLiveUrls(): List<String> = tvBoxLiveEntries().map { it.second }
+
+    /** 直播源条目（名称, 地址）：lives 数组带真实名字，live 字段统一叫「TVBox 直播」 */
+    suspend fun tvBoxLiveEntries(): List<Pair<String, String>> =
+        repo.allSources()
+            .filter { it.kind == SourceKind.TVBOX }
+            .flatMap { src -> runCatching { TvBoxClient.extractLiveEntries(src.location) }.getOrDefault(emptyList()) }
+            .distinctBy { it.second }
+
+    // ---------- 直播源（来源页第三类） ----------
+
+    /**
+     * 来源页录入的直播链路（按创建顺序）。
+     * 直播页在「自定义直播源 + TVBox live 字段」都为空时消费这里，作为兜底频道来源。
+     */
+    suspend fun liveSourceUrls(): List<Pair<String, String>> =
+        repo.allSources()
+            .filter { it.kind == SourceKind.LIVE && it.enabled && it.location.isNotBlank() }
+            .sortedBy { it.createdAt }
+            .map { it.name to it.location }
+
+    /**
+     * 一次性迁移：旧版直播页弹窗存的自定义直播源（LiveSourcePrefs）→ 来源页 LIVE 来源。
+     * 按「kind=LIVE 且地址相同」判重，重复启动不会插出重复卡片；
+     * 原 LiveSourcePrefs 数据保持不动（直播页播放链路与源切换仍读得到）。
+     */
+    private suspend fun migrateLegacyLiveSources() {
+        runCatching {
+            val app: Application = getApplication()
+            val existing = repo.allSources()
+                .filter { it.kind == SourceKind.LIVE }
+                .map { it.location }
+                .toHashSet()
+            LiveSourcePrefs.customSources(app)
+                .filter { !it.fromTvBox && it.url.isNotBlank() && it.url !in existing }
+                .forEach { src ->
+                    repo.addSource(
+                        SourceEntity(
+                            name = src.name,
+                            kind = SourceKind.LIVE,
+                            location = SourceUrl.normalize(SourceKind.LIVE, src.url)
+                        )
+                    )
+                }
+        }
+    }
+
+    /**
+     * 直播页空态点「前往来源页录入」时置位；来源页弹窗打开后消费归零。
+     * 跨页一次性意图，用 StateFlow 传递避免直播页退栈后丢失。
+     */
+    private val _autoAddSource = MutableStateFlow(false)
+    val autoAddSource: StateFlow<Boolean> = _autoAddSource
+
+    fun requestAutoAddSource() { _autoAddSource.value = true }
+
+    fun consumeAutoAddSource() { _autoAddSource.value = false }
 
     fun saveProgress(mediaId: Long, positionMs: Long) {
         viewModelScope.launch { repo.saveProgress(mediaId, positionMs) }

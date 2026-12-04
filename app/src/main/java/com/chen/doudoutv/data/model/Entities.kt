@@ -5,10 +5,11 @@ import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/** 只保留两类来源 */
+/** 来源类型：媒体类（Emby / TVBox）+ 直播链路 */
 enum class SourceKind {
     EMBY,   // Emby 媒体服务器（自建影库）
-    TVBOX   // TVBox 配置 JSON（type=3 spider 站点）
+    TVBOX,  // TVBox 配置 JSON（type=3 spider 站点）
+    LIVE    // 直播源（m3u8 / txt / json 频道列表，仅直播页消费，不参与媒体同步）
 }
 
 @Entity(tableName = "sources")
@@ -16,7 +17,7 @@ data class SourceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val name: String,
     val kind: SourceKind,
-    /** EMBY: 服务器地址 https://emby.example.com ; TVBOX: TVBox 配置 JSON 地址 */
+    /** EMBY: 服务器地址 https://emby.example.com ; TVBOX: TVBox 配置 JSON 地址 ; LIVE: 直播源地址（m3u8/txt/json） */
     val location: String,
     val username: String = "",
     val password: String = "",

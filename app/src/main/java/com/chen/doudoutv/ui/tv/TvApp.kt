@@ -59,6 +59,7 @@ import com.chen.doudoutv.ui.tv.nf.NfTabSwitch
 import com.chen.doudoutv.ui.tv.nf.LocalNfShell
 import com.chen.doudoutv.ui.tv.nf.rememberNfShell
 import com.chen.doudoutv.ui.tv.nf.NfTab
+import com.chen.doudoutv.ui.tv.nf.LiveScreen
 import com.chen.doudoutv.ui.theme.TvText
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.Motion
@@ -76,6 +77,7 @@ import kotlinx.coroutines.launch
  */
 internal sealed interface TvRoute {
     data object Home : TvRoute
+    data object Live : TvRoute
 
     /** 常驻导航条上的 tab 路由 */
     data object Browse : TvRoute
@@ -107,7 +109,7 @@ private const val TAB_HISTORY_MAX = 4
 
 /** 这条路由是不是一级 tab（详情 / 分类 / 来源 / 设置都不是） */
 private fun TvRoute.isTabRoute(): Boolean = when (this) {
-    is TvRoute.Home, is TvRoute.Browse, is TvRoute.Mine, is TvRoute.Search -> true
+    is TvRoute.Live, is TvRoute.Home, is TvRoute.Browse, is TvRoute.Mine, is TvRoute.Search -> true
     else -> false
 }
 
@@ -132,7 +134,10 @@ private fun rootRoute(): TvRoute {
     val hidden = Prefs.navTabHidden()
     if (NfTab.Home.name !in hidden) return TvRoute.Home
     val first = Prefs.navTabOrder().firstOrNull { it !in hidden } ?: return TvRoute.Home
-    return nfRouteOf(NfTab.valueOf(first))
+    return when (first) {
+        "Live" -> TvRoute.Live
+        else -> nfRouteOf(NfTab.valueOf(first))
+    }
 }
 
 /**
@@ -291,6 +296,13 @@ fun TvApp(vm: LibraryViewModel) {
             modifier = Modifier.fillMaxSize().clipToBounds()
         ) { target ->
                 when (target) {
+                    is TvRoute.Live -> LiveScreen(
+                        onTab = { tab -> switchTab(nfRouteOf(tab)) },
+                        onSources = { push(TvRoute.Sources) },
+                        onSettings = { push(TvRoute.Settings) },
+                        vm = vm
+                    )
+
                     is TvRoute.Home -> NfHomeScreen(
                         vm = vm,
                         onTab = { tab -> switchTab(nfRouteOf(tab)) },
@@ -430,6 +442,7 @@ private const val EXIT_CONFIRM_WINDOW_MS = 2500L
 
 /** 导航条的四颗 tab → 路由（Settings 是伪 tab，只供设置页注册槽位，tab 行不会点到它） */
 private fun nfRouteOf(tab: NfTab): TvRoute = when (tab) {
+    NfTab.Live -> TvRoute.Live
     NfTab.Home -> TvRoute.Home
     NfTab.Browse -> TvRoute.Browse
     NfTab.Mine -> TvRoute.Mine
@@ -439,6 +452,7 @@ private fun nfRouteOf(tab: NfTab): TvRoute = when (tab) {
 
 /** 路由 → 导航条 tab；设置页借 Settings 伪 tab 露出常驻顶栏，详情 / 分类 / 来源没有 tab */
 private fun nfTabOf(route: TvRoute): NfTab? = when (route) {
+    is TvRoute.Live -> NfTab.Live
     is TvRoute.Home -> NfTab.Home
     is TvRoute.Browse -> NfTab.Browse
     is TvRoute.Mine -> NfTab.Mine

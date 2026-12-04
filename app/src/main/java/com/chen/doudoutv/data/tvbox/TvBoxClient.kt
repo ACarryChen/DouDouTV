@@ -43,7 +43,9 @@ class TvBoxClient(
     private val http: OkHttpClient = sharedHttp
 
     /** 判定构建类型用（见 [com.chen.doudoutv.core.LogGate]），只保留 applicationContext */
-    private val appContext: Context? = context?.applicationContext
+    private val appContext: Context? = context?.applicationContext.also {
+        Companion.appContext = it
+    }
 
     /** Spider 加载器（type 3 需要 Android Context；进程级单例，整个 App 只初始化一次） */
     private val spiderLoader: SpiderLoader? = context?.applicationContext?.let {
@@ -192,6 +194,9 @@ class TvBoxClient(
             )
 
         /** 来源新增/修改/删除后清掉缓存，下次重新拉配置 */
+        /** live 配置解析缓存命中后自动回填到 LiveSourcePrefs 需要的全局 context */
+        private var appContext: Context? = null
+
         fun invalidateConfig(endpoint: String) {
             val key = normalizeEndpoint(endpoint)
             configCache.remove(key)
@@ -210,7 +215,68 @@ class TvBoxClient(
             }
             val json = fetchRaw(base) ?: return null
             configCache[base] = ConfigEntry(json, System.currentTimeMillis())
+            // 自动提取配置里的 live 字段 —— 有就存到 LiveSourcePrefs（用户没手动配过直播源时自动生效）
+            liveUrlOf(json)?.let { liveUrl ->
+                appContext?.let { ctx ->
+                    com.chen.doudoutv.core.LiveSourcePrefs.saveTvBoxLiveUrl(ctx, liveUrl)
+                }
+            }
             return json
+        }
+
+        /**
+         * 从 TVBox 配置里挖直播源地址。
+         * 支持两种常见写法："live": "http://.../live.txt" 和 "live": {"url":"...","api":"...","jar":"..."}。
+         * 直播页首次进入时主动调它（配置缓存命中也能拿），不依赖配置下载时机。
+         */
+        fun extractLive(endpoint: String): String? = extractLives(endpoint).firstOrNull()
+
+        /**
+         * live 字段里的全部直播地址。
+         * 三种常见写法都吃："live": "http://.../live.txt"、"live": {"url":"..."}、
+         * "live": ["http://a.txt","http://b.txt",...]（数组里多个源全取出，不再只认第一个）。
+         */
+        fun extractLives(endpoint: String): List<String> = extractLiveEntries(endpoint).map { it.second }
+
+        /**
+         * 直播源条目（名称, 地址），覆盖两种配置形态：
+         * - `live` 字段：字符串 / {"url"} / 数组（无名字，统一叫「TVBox 直播」）
+         * - 顶层 `lives` 数组：TVBox 标准写法 [{"name":"xx","type":1,"url":"..."}]，带各自名字
+         */
+        fun extractLiveEntries(endpoint: String): List<Pair<String, String>> =
+            runCatching { configOf(normalizeEndpoint(endpoint)) }.getOrNull()?.let { json ->
+                val fromLive = liveUrlsOf(json).map { "TVBox 直播" to it }
+                val fromLives = optLives(json)
+                (fromLive + fromLives).distinctBy { it.second }
+            } ?: emptyList()
+
+        /** 顶层 lives 数组：[{name, type, url}] —— TVBox 标准的直播列表写法 */
+        private fun optLives(json: JSONObject): List<Pair<String, String>> {
+            val lives = json.opt("lives") ?: return emptyList()
+            if (lives !is JSONArray) return emptyList()
+            return (0 until lives.length()).mapNotNull { i ->
+                val item = lives.opt(i) as? JSONObject ?: return@mapNotNull null
+                val url = item.optString("url").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = item.optString("name").trim().takeIf { it.isNotBlank() } ?: "TVBox 直播"
+                name to url
+            }
+        }
+
+        /** live 字段 → 纯地址；字符串直接用，对象取 url 子字段 */
+        private fun liveUrlOf(json: JSONObject): String? = liveUrlsOf(json).firstOrNull()
+
+        /** live 字段 → 全部纯地址（String / JSONObject / JSONArray 三种形态） */
+        private fun liveUrlsOf(json: JSONObject): List<String> = when (val live = json.opt("live")) {
+            is String -> listOfNotNull(live.trim().takeIf { it.isNotBlank() })
+            is JSONObject -> listOfNotNull(live.optString("url").trim().takeIf { it.isNotBlank() })
+            is JSONArray -> (0 until live.length()).mapNotNull { i ->
+                when (val v = live.opt(i)) {
+                    is String -> v.trim().takeIf { it.isNotBlank() }
+                    is JSONObject -> v.optString("url").trim().takeIf { it.isNotBlank() }
+                    else -> null
+                }
+            }
+            else -> emptyList()
         }
 
         private fun fetchRaw(url: String): JSONObject? = runCatching {

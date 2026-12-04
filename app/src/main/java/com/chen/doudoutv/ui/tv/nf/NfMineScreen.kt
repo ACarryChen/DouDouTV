@@ -305,6 +305,7 @@ private fun NfGroupHead(group: NfFavoriteGroup, isFirstGroup: Boolean) {
             val kindLabel = when (group.source?.kind) {
                 SourceKind.TVBOX -> "TVBox 资源站"
                 SourceKind.EMBY -> "Emby 媒体库"
+                SourceKind.LIVE -> "直播源"
                 null -> "这条来源已从应用里移除"
             }
             Text(

@@ -192,6 +192,7 @@ class NfChromeState {
      * 每页只多这一层，到顶不再往上逃逸（规范 A 层级表）。
      */
     fun tabOf(tab: NfTab): FocusRequester = when (tab) {
+        NfTab.Live -> firstTabFocus
         NfTab.Home -> firstTabFocus
         NfTab.Browse -> browseTabFocus
         NfTab.Mine -> mineTabFocus

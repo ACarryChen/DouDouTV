@@ -221,7 +221,12 @@ internal object SourcePairServer {
     private fun parseSave(body: String): PairedSaveRequest? = runCatching {
         val obj: JsonObject = gson.fromJson(body, JsonObject::class.java) ?: return null
         val kindName = obj.str("kind")
-        val kind = if (kindName.equals("EMBY", true)) SourceKind.EMBY else SourceKind.TVBOX
+        // 未识别的 kind 仍按既有行为落 TVBOX；直播源由维护网页第三段显式传入
+        val kind = when {
+            kindName.equals("EMBY", true) -> SourceKind.EMBY
+            kindName.equals("LIVE", true) -> SourceKind.LIVE
+            else -> SourceKind.TVBOX
+        }
         PairedSaveRequest(
             id = obj.get("id")?.takeIf { it.isJsonPrimitive }?.asLong ?: 0L,
             name = obj.str("name"),

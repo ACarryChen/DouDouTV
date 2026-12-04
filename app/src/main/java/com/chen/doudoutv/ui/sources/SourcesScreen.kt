@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +90,22 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
     val activeHomeId = vm.effectiveHomeSourceId()
     val embys = remember(sources) { sources.filter { it.kind == SourceKind.EMBY } }
     val tvboxes = remember(sources) { sources.filter { it.kind == SourceKind.TVBOX } }
+    val lives = remember(sources) { sources.filter { it.kind == SourceKind.LIVE } }
+
+    // 直播页空态「前往来源页录入」的跨页一次性意图：拉起添加弹窗并预选「直播源」
+    var addKind by remember { mutableStateOf(SourceKind.EMBY) }
+    val autoAdd by vm.autoAddSource.collectAsStateWithLifecycle()
+    LaunchedEffect(autoAdd) {
+        if (autoAdd) {
+            addKind = SourceKind.LIVE
+            showAdd = true
+            vm.consumeAutoAddSource()
+        }
+    }
+    // 弹窗收起后回落默认类型，之后手动「添加来源」仍从 Emby 起
+    LaunchedEffect(showAdd) {
+        if (!showAdd) addKind = SourceKind.EMBY
+    }
 
     Scaffold(
         containerColor = AppColors.Bg
@@ -138,6 +156,22 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
                             )
                         }
                     }
+                    if (lives.isNotEmpty()) {
+                        item { GroupLabel("直播源", lives.size) }
+                        items(lives, key = { "live-${it.id}" }) { src ->
+                            SourceCard(
+                                vm = vm,
+                                source = src,
+                                isActiveHome = src.id == activeHomeId,
+                                busy = vm.isSourceSyncing(src.id),
+                                onSync = { vm.scanOne(src) },
+                                onRelogin = { vm.reloginEmby(src) },
+                                onEdit = { editing = src },
+                                onToggle = { vm.toggleSourceEnabled(src) },
+                                onDelete = { deleting = src }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -146,6 +180,7 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
     if (showAdd) {
         SourceDialog(
             initial = null,
+            initialKind = addKind,
             onDismiss = { showAdd = false },
             onConfirm = { name, kind, location, user, pass ->
                 vm.addSource(name, kind, location, user, pass)
@@ -209,7 +244,7 @@ private fun Header(onAdd: () -> Unit) {
                 color = AppColors.TextPrimary
             )
             Text(
-                "支持 Emby 媒体服务器与 TVBox 接口",
+                "支持 Emby 媒体服务器、TVBox 接口与直播源",
                 style = MaterialTheme.typography.labelSmall,
                 color = AppColors.TextTertiary
             )
@@ -272,6 +307,9 @@ private fun SourceCard(
     var menuOpen by remember { mutableStateOf(false) }
     val count = vm.sourceCounts[source.id]
     val lastSync = vm.lastSyncOf(source.id)
+    // 直播源卡片走紧凑排版：三行内容一项不少，只收内边距与行距，
+    // 单屏多放几条直播源；Emby / TVBox 卡片排版保持原样不动
+    val dense = source.kind == SourceKind.LIVE
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -282,7 +320,7 @@ private fun SourceCard(
             .alpha(if (source.enabled) 1f else 0.55f)
             .appCardSurface(Radius.Lg)
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(Modifier.padding(horizontal = if (dense) 14.dp else 16.dp, vertical = if (dense) 7.dp else 14.dp)) {
 
             // ───── 第一行：左侧 [状态点 + 名称]  右侧 ["使用中"徽章 + Switch] ─────
             // 左侧 weight(1f) 撑满剩余空间；右侧自然宽度锚定最右
@@ -339,7 +377,7 @@ private fun SourceCard(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (dense) 3.dp else 8.dp))
 
             // ───── 第二行：类型徽章 + 地址 ─────
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -353,7 +391,7 @@ private fun SourceCard(
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        if (source.kind == SourceKind.EMBY) "EMBY" else "TVBOX",
+                        if (source.kind == SourceKind.EMBY) "EMBY" else if (source.kind == SourceKind.TVBOX) "TVBOX" else "LIVE",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (source.kind == SourceKind.EMBY) AppColors.Brand else AppColors.TextSecondary,
                         fontWeight = FontWeight.Medium
@@ -370,7 +408,7 @@ private fun SourceCard(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (dense) 3.dp else 10.dp))
 
             // ───── 第三行：统计信息 + 同步状态 + 更多菜单 ─────
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -495,7 +533,8 @@ private fun EmptySourceHint() {
         )
         Text(
             "· Emby：填服务器地址（如 https://emby.abc.com）与账号密码，登录后自动同步影库\n" +
-                "· TVBox：填写饭太硬、牛小二等TVBox接口",
+                "· TVBox：填写饭太硬、牛小二等TVBox接口\n" +
+                "· 直播源：填 m3u8 / txt / json 频道列表地址，保存后直播页直接可用",
             style = MaterialTheme.typography.bodyMedium,
             color = AppColors.TextTertiary
         )
@@ -505,10 +544,11 @@ private fun EmptySourceHint() {
 @Composable
 private fun SourceDialog(
     initial: SourceEntity?,
+    initialKind: SourceKind = SourceKind.EMBY,
     onDismiss: () -> Unit,
     onConfirm: (String, SourceKind, String, String, String) -> Unit
 ) {
-    var kind by remember { mutableStateOf(initial?.kind ?: SourceKind.EMBY) }
+    var kind by remember { mutableStateOf(initial?.kind ?: initialKind) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var location by remember { mutableStateOf(initial?.location ?: "") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
@@ -539,7 +579,7 @@ private fun SourceDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = AppColors.TextSecondary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilterChip(
                         selected = kind == SourceKind.EMBY,
                         onClick = { kind = SourceKind.EMBY },
@@ -562,6 +602,17 @@ private fun SourceDialog(
                             labelColor = AppColors.TextSecondary
                         )
                     )
+                    FilterChip(
+                        selected = kind == SourceKind.LIVE,
+                        onClick = { kind = SourceKind.LIVE },
+                        label = { Text("直播源", fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AppColors.Brand,
+                            selectedLabelColor = Color.White,
+                            containerColor = AppColors.SurfaceHi,
+                            labelColor = AppColors.TextSecondary
+                        )
+                    )
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -570,7 +621,7 @@ private fun SourceDialog(
                 MobileFormField(
                     label = "来源名称",
                     value = name,
-                    placeholder = if (kind == SourceKind.EMBY) "例如：我的 NAS 影库" else "例如：主线路",
+                    placeholder = if (kind == SourceKind.EMBY) "例如：我的 NAS 影库" else if (kind == SourceKind.TVBOX) "例如：主线路" else "例如：凤凰直播",
                     onValueChange = { name = it },
                     imeAction = ImeAction.Next
                 )
@@ -627,6 +678,18 @@ private fun SourceDialog(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                             hint = "填 TVBox 配置 JSON 地址，需包含 spider 与 type=3 的 spider 站点"
+                        )
+                    }
+
+                    SourceKind.LIVE -> {
+                        MobileFormField(
+                            label = "直播源地址",
+                            value = location,
+                            placeholder = "https://…/live.m3u8 或 .txt 或 .json",
+                            onValueChange = { location = it },
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                            hint = "支持 m3u8 单流与 txt / json 频道列表，保存后直播页立即可用"
                         )
                     }
                 }

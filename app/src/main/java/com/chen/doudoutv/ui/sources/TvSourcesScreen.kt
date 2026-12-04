@@ -109,6 +109,22 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
     val activeHomeId = vm.effectiveHomeSourceId()
     val embys = remember(sources) { sources.filter { it.kind == SourceKind.EMBY } }
     val tvboxes = remember(sources) { sources.filter { it.kind == SourceKind.TVBOX } }
+    val lives = remember(sources) { sources.filter { it.kind == SourceKind.LIVE } }
+
+    // 直播页空态「前往来源页录入」的跨页一次性意图：拉起添加面板并预选「直播源」
+    var addKind by remember { mutableStateOf(SourceKind.EMBY) }
+    val autoAdd by vm.autoAddSource.collectAsStateWithLifecycle()
+    LaunchedEffect(autoAdd) {
+        if (autoAdd) {
+            addKind = SourceKind.LIVE
+            showAdd = true
+            vm.consumeAutoAddSource()
+        }
+    }
+    // 面板收起后回落默认类型，之后手动「添加来源」仍从 Emby 起
+    LaunchedEffect(showAdd) {
+        if (!showAdd) addKind = SourceKind.EMBY
+    }
 
     BoxWithConstraints {
         val screenWidth = maxWidth
@@ -148,7 +164,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "支持 Emby 媒体服务器与 TVBox 接口 · 共 ${sources.size} 个来源",
+                            text = "支持 Emby 媒体服务器、TVBox 接口与直播源 · 共 ${sources.size} 个来源",
                             style = MaterialTheme.typography.labelSmall,
                             color = TvText.Meta
                         )
@@ -229,6 +245,28 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                     }
                 }
 
+                // ---- 直播源分组标题 ----
+                if (lives.isNotEmpty()) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(this.maxLineSpan) }) {
+                        TvGroupHeader(title = "直播源", count = lives.size)
+                    }
+                    items(lives, key = { "live-${it.id}" }) { src ->
+                        TvSourceCard(
+                            source = src,
+                            width = cardWidth,
+                            // 直播源行高单独收紧（内容实测约 131dp + 紧凑内边距 18dp ≈ 149dp，留余量）：
+                            // Emby / TVBox 仍用 cardHeight，共享列宽不变，互不影响
+                            height = (cardWidth * 0.46f).coerceIn(156.dp, 172.dp),
+                            isActiveHome = src.id == activeHomeId,
+                            busy = vm.isSourceSyncing(src.id),
+                            count = vm.sourceCounts[src.id],
+                            lastSync = vm.lastSyncOf(src.id),
+                            dense = true,
+                            onMenu = { menuSource = src }
+                        )
+                    }
+                }
+
                 // ---- 空态提示 ----
                 if (sources.isEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(this.maxLineSpan) }) {
@@ -243,6 +281,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
     if (showAdd) {
         TvSourceFormPanel(
             initial = null,
+            initialKind = addKind,
             onDismiss = { showAdd = false },
             onConfirm = { name, kind, location, user, pass ->
                 vm.addSource(name, kind, location, user, pass)
@@ -350,7 +389,8 @@ private fun TvEmptySourcesHint() {
         )
         Text(
             text = "· Emby：填服务器地址与账号密码，自动登录换 Token\n" +
-                "· TVBox：填 TVBox 配置 JSON 地址（需包含 spider 与 type=3 站点）",
+                "· TVBox：填 TVBox 配置 JSON 地址（需包含 spider 与 type=3 站点）\n" +
+                "· 直播源：填 m3u8 / txt / json 频道列表地址",
             style = MaterialTheme.typography.bodyMedium,
             color = TvText.Meta
         )
@@ -379,6 +419,8 @@ private fun TvSourceCard(
     busy: Boolean,
     count: Int?,
     lastSync: Long,
+    // 直播源卡片走紧凑内边距：内容一项不少，卡片更矮，单屏多放行；Emby/TVBox 保持原排版
+    dense: Boolean = false,
     onMenu: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -405,7 +447,7 @@ private fun TvSourceCard(
             .focusable(interactionSource = interaction)
     ) {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
+            Modifier.fillMaxSize().padding(if (dense) 9.dp else 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // 上半部分：名称 + 状态圆点 + 徽章 + URL
@@ -596,7 +638,7 @@ private fun TvKindBadge(kind: SourceKind) {
         Modifier.background(bg, Radius.Sm).padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
-            text = if (kind == SourceKind.EMBY) "EMBY" else "TVBOX",
+            text = if (kind == SourceKind.EMBY) "EMBY" else if (kind == SourceKind.TVBOX) "TVBOX" else "LIVE",
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             fontWeight = FontWeight.SemiBold
@@ -663,7 +705,7 @@ private fun TvSourceActionDialog(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = buildString {
-                            append(if (source.kind == SourceKind.EMBY) "Emby 媒体服务器" else "TVBox 接口")
+                            append(if (source.kind == SourceKind.EMBY) "Emby 媒体服务器" else if (source.kind == SourceKind.TVBOX) "TVBox 接口" else "直播源")
                             append(" · ")
                             append(if (source.enabled) "已启用" else "已停用")
                             if (isActiveHome) append(" · 使用中")
@@ -720,10 +762,11 @@ private fun tvRelativeTime(ts: Long): String {
 @Composable
 private fun TvSourceFormPanel(
     initial: SourceEntity?,
+    initialKind: SourceKind = SourceKind.EMBY,
     onDismiss: () -> Unit,
     onConfirm: (String, SourceKind, String, String, String) -> Unit
 ) {
-    var kind by remember { mutableStateOf(initial?.kind ?: SourceKind.EMBY) }
+    var kind by remember { mutableStateOf(initial?.kind ?: initialKind) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var location by remember { mutableStateOf(initial?.location ?: "") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
@@ -814,6 +857,11 @@ private fun TvSourceFormPanel(
                                 selected = kind == SourceKind.TVBOX,
                                 onClick = { kind = SourceKind.TVBOX }
                             )
+                            TvFilterChip(
+                                text = "直播源",
+                                selected = kind == SourceKind.LIVE,
+                                onClick = { kind = SourceKind.LIVE }
+                            )
                         }
                     }
 
@@ -824,7 +872,7 @@ private fun TvSourceFormPanel(
                             required = true,
                             value = name,
                             focusRequester = nameFieldFocus,
-                            placeholder = if (kind == SourceKind.EMBY) "例如：我的 NAS 影库" else "例如：主线路",
+                            placeholder = if (kind == SourceKind.EMBY) "例如：我的 NAS 影库" else if (kind == SourceKind.TVBOX) "例如：主线路" else "例如：凤凰直播",
                             onEditingChange = { inputEditing = it },
                             onValueChange = { name = it }
                         )
@@ -833,10 +881,10 @@ private fun TvSourceFormPanel(
                     // 服务器地址 / TVBox 配置
                     item {
                         TvFormField(
-                            label = if (kind == SourceKind.EMBY) "服务器地址" else "TVBox 配置地址",
+                            label = if (kind == SourceKind.EMBY) "服务器地址" else if (kind == SourceKind.TVBOX) "TVBox 配置地址" else "直播源地址",
                             required = true,
                             value = location,
-                            placeholder = if (kind == SourceKind.EMBY) "https://emby.example.com" else "https://example.com/tvbox.json",
+                            placeholder = if (kind == SourceKind.EMBY) "https://emby.example.com" else if (kind == SourceKind.TVBOX) "https://example.com/tvbox.json" else "https://…/live.m3u8 或 .txt 或 .json",
                             keyboardType = KeyboardType.Uri,
                             onEditingChange = { inputEditing = it },
                             onValueChange = { location = it }
@@ -845,8 +893,10 @@ private fun TvSourceFormPanel(
                         Text(
                             text = if (kind == SourceKind.EMBY) {
                                 "支持 HTTPS 反向代理；局域网可用 http://192.168.x.x:8920"
-                            } else {
+                            } else if (kind == SourceKind.TVBOX) {
                                 "需填 TVBox 配置 JSON 地址（含 spider 与 type=3 站点）"
+                            } else {
+                                "支持 m3u8 单流与 txt / json 频道列表；保存后直播页立即可用"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TvText.Meta

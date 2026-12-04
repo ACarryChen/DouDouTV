@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DodoTV · 直播首页重设计效果图</title>
+<style>
+/* ============================================================
+   Design tokens —— 与 app/src/main/java/.../ui/theme/Theme.kt 一致
+   ============================================================ */
+:root {
+  --brand: #D93D44;
+  --on-brand: #FFFFFF;
+  --ok: #34C759;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --mono: "SF Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #080808;
+  --surface: #131313;
+  --surface-hi: #1F1F1F;
+  --surface-raise: #2C2C2C;
+  --text: #F4F4F4;
+  --text-2: #A3A3A3;
+  --text-3: #747474;
+  --hairline: rgba(255,255,255,.07);
+  --hairline-strong: rgba(255,255,255,.14);
+  --panel: rgba(18,18,18,.94);
+  --panel-solid: #141414;
+  --hover: rgba(255,255,255,.055);
+  --active: rgba(217,61,68,.14);
+  --focus-ring: #FFFFFF;
+  --stage-bg: #0D0D0F;
+  --toolbar-bg: rgba(16,16,18,.82);
+  --shadow: 0 40px 120px rgba(0,0,0,.65), 0 8px 32px rgba(0,0,0,.45);
+}
+:root[data-theme="light"] {
+  --bg: #F5F5F0;
+  --surface: #F0F0EA;
+  --surface-hi: #E9E9E2;
+  --surface-raise: #DEDED7;
+  --text: #1C1C1E;
+  --text-2: #6E6E73;
+  --text-3: #98989D;
+  --hairline: rgba(0,0,0,.07);
+  --hairline-strong: rgba(0,0,0,.14);
+  --panel: rgba(248,248,243,.96);
+  --panel-solid: #F2F2EC;
+  --hover: rgba(0,0,0,.04);
+  --active: rgba(217,61,68,.10);
+  --focus-ring: #1C1C1E;
+  --stage-bg: #EAEAE4;
+  --toolbar-bg: rgba(245,245,240,.86);
+  --shadow: 0 40px 100px rgba(40,40,35,.18), 0 8px 28px rgba(40,40,35,.10);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  font-family: var(--font);
+  background: var(--stage-bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  transition: background .35s ease, color .35s ease;
+}
+button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+img { display: block; }
+
+/* ============================ 展示台工具栏 ============================ */
+.toolbar {
+  position: sticky; top: 0; z-index: 100;
+  display: flex; align-items: center; gap: 20px;
+  padding: 14px 28px;
+  background: var(--toolbar-bg);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  border-bottom: 1px solid var(--hairline);
+}
+.toolbar .doc-title { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+.toolbar .doc-title strong { font-size: 15px; letter-spacing: -.2px; }
+.toolbar .doc-title span { font-size: 12px; color: var(--text-3); }
+.seg {
+  display: flex; padding: 3px; gap: 2px;
+  background: var(--surface-hi);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+}
+.seg button {
+  padding: 7px 16px; border-radius: 7px;
+  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  transition: all .18s ease;
+}
+.seg button:hover { color: var(--text); }
+.seg button.active { background: var(--surface-raise); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.tool-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: 9px;
+  border: 1px solid var(--hairline-strong);
+  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  transition: all .18s ease;
+}
+.tool-btn:hover { color: var(--text); background: var(--hover); }
+.tool-btn .ico { font-size: 14px; line-height: 1; }
+
+main { padding: 34px 28px 80px; }
+.view { display: none; animation: viewIn .35s ease both; }
+.view.active { display: block; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+.view-head { max-width: 1280px; margin: 0 auto 22px; display: flex; align-items: flex-end; gap: 18px; }
+.view-head h2 { font-size: 22px; letter-spacing: -.5px; font-weight: 700; }
+.view-head p { font-size: 13px; color: var(--text-2); line-height: 1.6; margin-top: 5px; }
+.view-head .spacer { flex: 1; }
+.state-toggle { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); }
+.switch {
+  width: 42px; height: 24px; border-radius: 99px; background: var(--surface-raise);
+  position: relative; transition: background .2s; border: 1px solid var(--hairline);
+}
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  transition: transform .22s cubic-bezier(.3,.8,.3,1);
+  box-shadow: 0 1px 4px rgba(0,0,0,.3);
+}
+.switch.on { background: var(--brand); border-color: var(--brand); }
+.switch.on::after { transform: translateX(18px); }
+
+/* ============================ TV 外框 ============================ */
+.tv-stage { display: flex; justify-content: center; }
+.tv-frame {
+  width: min(1240px, 94vw);
+  border-radius: 22px;
+  padding: 9px;
+  background: linear-gradient(160deg, #2a2a2c, #050505 40%, #1a1a1c);
+  box-shadow: var(--shadow);
+}
+.tv-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000;
+  container-type: inline-size;
+}
+
+/* ---- TV 播放器（全幅） ---- */
+.tv-player { position: absolute; inset: 0; background: #0b0d10; }
+.tv-player img {
+  width: 100%; height: 100%; object-fit: cover;
+  transition: opacity .45s ease, transform 8s ease;
+}
+.tv-player img.kenburns { transform: scale(1.06); }
+.tv-player .fallback {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(120% 90% at 70% 10%, #243447 0%, transparent 55%),
+    radial-gradient(100% 80% at 20% 100%, #3a2420 0%, transparent 55%),
+    linear-gradient(160deg, #101418, #050607);
+}
+.tv-scrim-top {
+  position: absolute; inset: 0 0 auto 0; height: 150px;
+  background: linear-gradient(180deg, rgba(0,0,0,.72), transparent);
+  pointer-events: none;
+}
+.tv-scrim-bottom {
+  position: absolute; inset: auto 0 0 0; height: 190px;
+  background: linear-gradient(0deg, rgba(0,0,0,.82), transparent);
+  pointer-events: none;
+}
+
+/* ---- TV 悬浮顶栏 ---- */
+.tv-topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  height: 64px; display: flex; align-items: center; gap: 34px;
+  padding: 0 40px;
+  color: #fff;
+}
+.tv-logo { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 800; letter-spacing: -.4px; }
+.tv-logo .mark {
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--brand);
+  display: grid; place-items: center;
+  box-shadow: 0 4px 14px rgba(217,61,68,.45);
+}
+.tv-logo .mark svg { width: 12px; height: 12px; fill: #fff; }
+.tv-tabs { display: flex; align-items: center; gap: 26px; }
+.tv-tab {
+  position: relative; font-size: 14.5px; font-weight: 500;
+  color: rgba(255,255,255,.58); padding: 6px 1px; transition: color .18s;
+}
+.tv-tab:hover { color: rgba(255,255,255,.9); }
+.tv-tab.active { color: #fff; font-weight: 700; }
+.tv-tab.active::after {
+  content: ""; position: absolute; left: 50%; bottom: -4px; transform: translateX(-50%);
+  width: 18px; height: 3px; border-radius: 3px; background: var(--brand);
+}
+.tv-top-right { margin-left: auto; display: flex; align-items: center; gap: 18px; color: rgba(255,255,255,.7); }
+.tv-clock { font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: .4px; }
+.tv-icon { width: 20px; height: 20px; opacity: .8; }
+
+/* ---- TV 正在播放信息（左下） ---- */
+.tv-now {
+  position: absolute; left: 40px; bottom: 34px; z-index: 10;
+  color: #fff; transition: opacity .25s, transform .25s;
+}
+.tv-now .line1 { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.live-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 9px; border-radius: 5px;
+  background: var(--brand); color: #fff;
+  font-size: 10px; font-weight: 800; letter-spacing: 1.2px;
+}
+.live-badge .dot { width: 5px; height: 5px; border-radius: 50%; background: #fff; animation: pulse 1.8s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.tv-now h1 { font-size: 30px; font-weight: 700; letter-spacing: -.6px; text-shadow: 0 2px 18px rgba(0,0,0,.4); }
+.tv-now .sub { margin-top: 7px; font-size: 12.5px; color: rgba(255,255,255,.62); display: flex; gap: 10px; align-items: center; }
+.tv-now .sub .sep { width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,.4); }
+.tv-hints {
+  position: absolute; right: 40px; bottom: 38px; z-index: 10;
+  display: flex; gap: 18px; color: rgba(255,255,255,.55); font-size: 11.5px;
+  transition: opacity .25s;
+}
+.tv-hints kbd {
+  display: inline-block; margin-right: 5px; padding: 2px 6px;
+  border: 1px solid rgba(255,255,255,.28); border-bottom-width: 2px;
+  border-radius: 5px; font-family: var(--mono); font-size: 10px; color: rgba(255,255,255,.85);
+}
+.tv-screen.channels-open .tv-now { opacity: 0; transform: translateY(8px); }
+.tv-screen.channels-open .tv-hints { opacity: 0; }
+
+/* ---- TV 频道浮层（播放器内部右侧） ---- */
+.tv-channels {
+  position: absolute; z-index: 30;
+  top: 82px; right: 28px; bottom: 26px;
+  width: 372px;
+  display: flex; flex-direction: column;
+  background: var(--panel);
+  backdrop-filter: blur(36px) saturate(1.5);
+  -webkit-backdrop-filter: blur(36px) saturate(1.5);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(0,0,0,.45);
+  color: var(--text);
+  overflow: hidden;
+  transform-origin: right center;
+  transition: opacity .26s ease, transform .3s cubic-bezier(.22,.9,.3,1);
+}
+.tv-screen:not(.channels-open) .tv-channels {
+  opacity: 0; pointer-events: none; transform: translateX(26px) scale(.985);
+}
+.ch-head { padding: 20px 20px 12px; display: flex; align-items: flex-start; }
+.ch-head h2 { font-size: 19px; font-weight: 700; letter-spacing: -.3px; }
+.ch-head p { margin-top: 3px; font-size: 11px; color: var(--text-3); }
+.ch-head .collapse {
+  margin-left: auto; width: 30px; height: 30px; border-radius: 8px;
+  display: grid; place-items: center; color: var(--text-2);
+  border: 1px solid var(--hairline);
+}
+.ch-head .collapse:hover { background: var(--hover); color: var(--text); }
+.ch-source {
+  margin: 0 20px 12px; padding: 9px 12px;
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface-hi);
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  font-size: 11.5px; color: var(--text-2);
+}
+.ch-source .ok-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(52,199,89,.12); }
+.ch-source strong { color: var(--text); font-weight: 600; }
+.ch-source .chev { margin-left: auto; color: var(--text-3); font-size: 10px; }
+.ch-tabs {
+  display: flex; gap: 5px; padding: 0 20px 12px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.ch-tabs::-webkit-scrollbar { display: none; }
+.ch-tab {
+  flex: 0 0 auto; padding: 6px 12px; border-radius: 7px;
+  font-size: 12px; font-weight: 500; color: var(--text-2);
+  border: 1px solid transparent; white-space: nowrap;
+  transition: all .16s;
+}
+.ch-tab:hover { background: var(--hover); color: var(--text); }
+.ch-tab.active { background: var(--active); color: var(--brand); border-color: rgba(217,61,68,.32); font-weight: 600; }
+:root[data-theme="light"] .ch-tab.active { color: #B92F36; }
+.ch-list {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 2px 12px 8px;
+  scrollbar-width: thin; scrollbar-color: var(--surface-raise) transparent;
+}
+.ch-row {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; padding: 0 10px; height: 48px;
+  border-radius: 10px; border: 1.5px solid transparent;
+  text-align: left; color: var(--text);
+  transition: background .15s, border-color .15s, transform .15s;
+  margin-bottom: 2px;
+}
+.ch-row:hover { background: var(--hover); }
+.ch-row .no {
+  width: 22px; flex: 0 0 22px; text-align: center;
+  font-family: var(--mono); font-size: 10.5px; color: var(--text-3);
+}
+.ch-row .name { flex: 1; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-row .quality { font-size: 9.5px; color: var(--text-3); border: 1px solid var(--hairline-strong); border-radius: 4px; padding: 1px 4px; }
+.ch-row .eq { display: none; align-items: flex-end; gap: 2px; height: 13px; }
+.ch-row .eq i { width: 2.5px; background: var(--brand); border-radius: 2px; animation: eq 1.1s ease-in-out infinite; }
+.ch-row .eq i:nth-child(1) { height: 6px; animation-delay: 0s; }
+.ch-row .eq i:nth-child(2) { height: 12px; animation-delay: .2s; }
+.ch-row .eq i:nth-child(3) { height: 8px; animation-delay: .4s; }
+@keyframes eq { 0%,100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
+.ch-row.playing { background: var(--active); }
+.ch-row.playing .name { color: var(--brand); font-weight: 650; }
+:root[data-theme="light"] .ch-row.playing .name { color: #B92F36; }
+.ch-row.playing .no { color: var(--brand); }
+.ch-row.playing .quality { display: none; }
+.ch-row.playing .eq { display: flex; }
+.ch-row.focused { border-color: var(--focus-ring); box-shadow: 0 0 0 1px rgba(0,0,0,.18); }
+.ch-foot {
+  padding: 11px 20px 13px; border-top: 1px solid var(--hairline);
+  font-size: 10.5px; color: var(--text-3);
+  display: flex; gap: 14px;
+}
+.ch-foot kbd { font-family: var(--mono); color: var(--text-2); margin-right: 3px; }
+
+/* ============================ 设计说明 ============================ */
+.spec-grid {
+  max-width: 1240px; margin: 26px auto 0;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+}
+.spec {
+  padding: 16px 18px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--hairline);
+}
+.spec h3 { font-size: 12px; font-weight: 700; color: var(--text); margin-bottom: 7px; display: flex; align-items: center; gap: 7px; }
+.spec h3 .num {
+  width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
+  background: var(--active); color: var(--brand); font-family: var(--mono); font-size: 10px;
+}
+:root[data-theme="light"] .spec h3 .num { color: #B92F36; }
+.spec p { font-size: 11.5px; line-height: 1.7; color: var(--text-2); }
+.spec code { font-family: var(--mono); font-size: 10.5px; color: var(--text); background: var(--surface-hi); padding: 1px 5px; border-radius: 4px; }
+
+/* ============================ 手机 ============================ */
+.phone-stage { display: flex; justify-content: center; align-items: flex-start; gap: 46px; flex-wrap: wrap; }
+.phone-block { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.phone-label { font-size: 12px; color: var(--text-3); letter-spacing: .3px; }
+.phone {
+  position: relative;
+  width: 390px; height: 844px;
+  border-radius: 52px;
+  padding: 11px;
+  background: linear-gradient(155deg, #3a3a3c, #0a0a0a 35%, #232325);
+  box-shadow: var(--shadow);
+  flex: 0 0 auto;
+}
+.phone-screen {
+  position: relative; width: 100%; height: 100%;
+  border-radius: 42px; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column;
+}
+.phone-island {
+  position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
+  width: 112px; height: 30px; border-radius: 20px; background: #000; z-index: 50;
+}
+.statusbar {
+  height: 50px; flex: 0 0 50px;
+  display: flex; align-items: flex-end; justify-content: space-between;
+  padding: 0 30px 6px; font-size: 12.5px; font-weight: 650;
+  color: var(--text);
+}
+.statusbar .icons { display: flex; gap: 6px; align-items: center; }
+.statusbar svg { width: 15px; height: 15px; fill: currentColor; }
+
+.phone-head {
+  flex: 0 0 auto; padding: 8px 20px 14px;
+  display: flex; align-items: flex-end; gap: 12px;
+}
+.phone-head h1 { font-size: 30px; font-weight: 800; letter-spacing: -.8px; line-height: 1.1; }
+.phone-head p { margin-top: 5px; font-size: 11.5px; color: var(--text-3); }
+.phone-src {
+  margin-left: auto; margin-bottom: 2px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 11px; border-radius: 9px;
+  background: var(--surface-hi); border: 1px solid var(--hairline);
+  font-size: 11px; color: var(--text-2); font-weight: 600;
+}
+.phone-src .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+
+.phone-player {
+  position: relative; flex: 0 0 auto;
+  margin: 0 16px;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px; overflow: hidden;
+  background: #0b0d10;
+  box-shadow: 0 10px 30px rgba(0,0,0,.22);
+}
+.phone-player img { width: 100%; height: 100%; object-fit: cover; }
+.phone-player .fallback { position: absolute; inset: 0; background: radial-gradient(100% 100% at 70% 0, #243447, #050607 70%); }
+.phone-player .scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.55), transparent 35%, transparent 60%, rgba(0,0,0,.72)); }
+.phone-player-top { position: absolute; top: 10px; left: 12px; right: 10px; display: flex; align-items: center; }
+.phone-player-top .live-badge { height: 19px; font-size: 8.5px; padding: 0 7px; border-radius: 4px; }
+.phone-player-top .fs {
+  margin-left: auto; width: 28px; height: 28px; border-radius: 7px;
+  display: grid; place-items: center; color: #fff;
+  background: rgba(0,0,0,.32); backdrop-filter: blur(8px);
+}
+.phone-player-bottom { position: absolute; left: 12px; right: 12px; bottom: 10px; color: #fff; display: flex; align-items: center; gap: 8px; }
+.phone-player-bottom .name { font-size: 13.5px; font-weight: 650; }
+.phone-player-bottom .time { margin-left: auto; font-family: var(--mono); font-size: 10px; color: rgba(255,255,255,.7); }
+
+.phone-ch-head {
+  flex: 0 0 auto; display: flex; align-items: baseline;
+  padding: 16px 20px 8px;
+}
+.phone-ch-head h2 { font-size: 16px; font-weight: 700; letter-spacing: -.2px; }
+.phone-ch-head .count { margin-left: 7px; font-size: 11px; color: var(--text-3); }
+.phone-ch-head .now { margin-left: auto; font-size: 10.5px; color: var(--brand); display: flex; align-items: center; gap: 5px; }
+:root[data-theme="light"] .phone-ch-head .now { color: #B92F36; }
+.phone-tabs {
+  flex: 0 0 auto; display: flex; gap: 6px;
+  padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none;
+}
+.phone-tabs::-webkit-scrollbar { display: none; }
+.phone-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 0 12px 90px;
+  mask-image: linear-gradient(180deg, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 92%, transparent 100%);
+  scrollbar-width: none;
+}
+.phone-list::-webkit-scrollbar { display: none; }
+.p-row {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; min-height: 52px; padding: 0 10px;
+  border-radius: 11px; text-align: left; color: var(--text);
+  border: 1px solid transparent;
+}
+.p-row:active { background: var(--hover); }
+.p-row .no { width: 20px; flex: 0 0 20px; font-family: var(--mono); font-size: 10px; color: var(--text-3); text-align: center; }
+.p-row .name { flex: 1; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-row .q { font-size: 9px; color: var(--text-3); border: 1px solid var(--hairline-strong); border-radius: 4px; padding: 1px 4px; }
+.p-row .eq { display: none; align-items: flex-end; gap: 2px; height: 12px; }
+.p-row .eq i { width: 2.5px; background: var(--brand); border-radius: 2px; animation: eq 1.1s ease-in-out infinite; }
+.p-row .eq i:nth-child(1) { height: 5px; }
+.p-row .eq i:nth-child(2) { height: 11px; animation-delay: .2s; }
+.p-row .eq i:nth-child(3) { height: 7px; animation-delay: .4s; }
+.p-row.playing { background: var(--active); }
+.p-row.playing .name { color: var(--brand); font-weight: 650; }
+:root[data-theme="light"] .p-row.playing .name { color: #B92F36; }
+.p-row.playing .q { display: none; }
+.p-row.playing .eq { display: flex; }
+
+.phone-nav {
+  position: absolute; left: 14px; right: 14px; bottom: 12px; height: 64px;
+  display: flex; align-items: center; justify-content: space-around;
+  background: color-mix(in srgb, var(--surface-hi) 82%, transparent);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.18);
+}
+.phone-nav .nav-item { display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--text-3); font-size: 9.5px; }
+.phone-nav .nav-item svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.phone-nav .nav-item.active { color: var(--brand); }
+
+/* 横屏手机 */
+.phone.landscape { width: 844px; height: 390px; border-radius: 44px; padding: 10px; }
+.phone.landscape .phone-screen { border-radius: 35px; }
+.phone.landscape .phone-island { top: 50%; left: 11px; transform: translateY(-50%); width: 28px; height: 96px; border-radius: 18px; }
+.ls-player { position: absolute; inset: 0; background: #000; }
+.ls-player img { width: 100%; height: 100%; object-fit: cover; }
+.ls-player .scrim { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.55), transparent 45%, rgba(0,0,0,.25)); }
+.ls-now { position: absolute; left: 46px; bottom: 28px; color: #fff; }
+.ls-now h2 { font-size: 24px; font-weight: 700; margin-top: 8px; }
+.ls-now p { font-size: 11px; color: rgba(255,255,255,.6); margin-top: 5px; }
+.ls-channels {
+  position: absolute; top: 18px; right: 18px; bottom: 18px; width: 330px;
+  background: var(--panel); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
+  border: 1px solid var(--hairline-strong); border-radius: 16px;
+  display: flex; flex-direction: column; overflow: hidden; color: var(--text);
+}
+.ls-channels .ch-head { padding: 15px 16px 9px; }
+.ls-channels .ch-head h2 { font-size: 16px; }
+.ls-channels .ch-source { margin: 0 16px 9px; padding: 7px 10px; }
+.ls-channels .ch-tabs { padding: 0 16px 9px; }
+.ls-channels .ch-row { height: 42px; }
+.ls-channels .ch-list { padding: 2px 10px 6px; }
+
+/* ============================ 弹窗 ============================ */
+.dialog-stage {
+  max-width: 1240px; margin: 0 auto;
+  display: grid; grid-template-columns: 1.35fr .85fr; gap: 40px; align-items: start;
+}
+.dialog-block { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.dialog-frame {
+  position: relative; width: 100%; min-height: 620px;
+  border-radius: 24px; overflow: hidden;
+  background:
+    radial-gradient(90% 80% at 30% 20%, #2a3542 0%, transparent 60%),
+    linear-gradient(150deg, #101418, #050607);
+  box-shadow: var(--shadow);
+  display: grid; place-items: center;
+  padding: 40px;
+}
+.dialog-frame.light-preview {
+  background:
+    radial-gradient(90% 80% at 30% 20%, #d8dce0 0%, transparent 60%),
+    linear-gradient(150deg, #e8e6e0, #d6d4cd);
+}
+.dialog-frame::before {
+  content: ""; position: absolute; inset: 0;
+  background: rgba(0,0,0,.42); backdrop-filter: blur(3px);
+}
+:root[data-theme="light"] .dialog-frame::before { background: rgba(255,255,255,.28); }
+
+/* TV 弹窗：宽 560，SurfaceHi + Radius.Lg */
+.source-dialog {
+  position: relative; z-index: 2;
+  width: 560px; max-width: 100%;
+  background: var(--surface-hi);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: 24px 24px 20px;
+  color: var(--text);
+  box-shadow: 0 30px 80px rgba(0,0,0,.4);
+}
+.dlg-head { display: flex; align-items: center; margin-bottom: 20px; }
+.dlg-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.3px; }
+.dlg-close {
+  margin-left: auto; width: 32px; height: 32px; border-radius: 9px;
+  display: grid; place-items: center; color: var(--text-2);
+  border: 1px solid transparent;
+}
+.dlg-close:hover { background: var(--hover); border-color: var(--hairline); color: var(--text); }
+.dlg-group { margin-bottom: 16px; }
+.dlg-label {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px;
+  color: var(--text-3); margin-bottom: 8px; padding-left: 2px;
+}
+.src-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  margin-bottom: 6px;
+  transition: all .16s;
+}
+.src-row.selected { background: var(--active); border-color: rgba(217,61,68,.42); }
+.src-row.focused { border-color: var(--focus-ring); }
+.src-main { flex: 1; min-width: 0; }
+.src-name { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; }
+.src-url { margin-top: 3px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
+.badge {
+  font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 4px; letter-spacing: .3px;
+}
+.badge.using { background: var(--active); color: var(--brand); }
+:root[data-theme="light"] .badge.using { color: #B92F36; }
+.badge.tvbox { background: rgba(52,199,89,.13); color: #28a745; }
+:root[data-theme="dark"] .badge.tvbox { color: #5ddc83; }
+.src-check { width: 18px; height: 18px; border-radius: 50%; background: var(--brand); display: grid; place-items: center; flex: 0 0 18px; }
+.src-check svg { width: 10px; height: 10px; stroke: #fff; stroke-width: 2.6; fill: none; }
+.src-delete { font-size: 11px; color: var(--text-3); padding: 5px 7px; border-radius: 6px; }
+.src-delete:hover { color: var(--brand); background: var(--active); }
+.add-source {
+  width: 100%; padding: 12px; border-radius: 11px;
+  border: 1px dashed var(--hairline-strong);
+  background: transparent;
+  color: var(--brand); font-size: 13px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  transition: all .16s;
+}
+:root[data-theme="light"] .add-source { color: #B92F36; }
+.add-source:hover { background: var(--active); border-style: solid; border-color: rgba(217,61,68,.35); }
+.dlg-tip { margin-top: 14px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+
+/* 手机弹窗 */
+.phone-dialog {
+  width: 340px; max-width: 100%;
+  background: var(--surface-hi);
+  border: 1px solid var(--hairline);
+  border-radius: 22px;
+  padding: 20px 18px 16px;
+  color: var(--text);
+  box-shadow: 0 30px 80px rgba(0,0,0,.4);
+  position: relative; z-index: 2;
+}
+.phone-dialog .dlg-head { margin-bottom: 16px; }
+.phone-dialog .dlg-head h2 { font-size: 17px; }
+.phone-dialog .src-row { padding: 11px 12px; }
+.phone-dialog .dlg-label { font-size: 10px; }
+
+.dialog-caption { text-align: center; }
+.dialog-caption strong { display: block; font-size: 13px; margin-bottom: 4px; }
+.dialog-caption span { font-size: 11.5px; color: var(--text-3); }
+
+/* 主题切换时设备内播放器恒暗，其余平滑 */
+.tv-channels, .source-dialog, .phone-screen, .phone-nav { transition: background .35s ease, color .35s ease, border-color .35s ease; }
+
+@media (max-width: 1100px) {
+  .spec-grid { grid-template-columns: repeat(2, 1fr); }
+  .dialog-stage { grid-template-columns: 1fr; }
+  .toolbar .doc-title span { display: none; }
+}
+@media (max-width: 720px) {
+  main { padding: 22px 14px 60px; }
+  .toolbar { padding: 12px 14px; gap: 10px; flex-wrap: wrap; }
+  .toolbar .doc-title { width: 100%; }
+  .view-head { flex-direction: column; align-items: flex-start; }
+  .tv-topbar { padding: 0 20px; gap: 18px; }
+  .tv-tabs { gap: 14px; }
+  .tv-tab { font-size: 11px; }
+  .tv-logo { font-size: 13px; }
+  .tv-channels { width: 62%; top: 60px; right: 14px; bottom: 14px; }
+  .tv-now { left: 20px; bottom: 20px; }
+  .tv-now h1 { font-size: 20px; }
+  .tv-hints { display: none; }
+  .spec-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<header class="toolbar">
+  <div class="doc-title">
+    <strong>DodoTV · 直播首页重设计</strong>
+    <span>高保真效果图 v1 · 与 App 主题 token 同源</span>
+  </div>
+  <div class="seg" id="viewTabs">
+    <button data-view="tv" class="active">TV / 大屏</button>
+    <button data-view="phone">移动端</button>
+    <button data-view="dialog">直播源弹窗</button>
+  </div>
+  <button class="tool-btn" id="themeToggle"><span class="ico">◐</span><span id="themeLabel">浅色模式</span></button>
+</header>
+
+<main>
+  <!-- ============================ TV ============================ -->
+  <section class="view active" id="view-tv">
+    <div class="view-head">
+      <div>
+        <h2>沉浸观看 + 播放器内频道浮层</h2>
+        <p>播放器全幅优先，频道选择栏按需从右侧滑出；分组与频道同属一个工作区，选择即播，不再有横向节目卡片。</p>
+      </div>
+      <div class="spacer"></div>
+      <div class="state-toggle">
+        <span>频道栏</span>
+        <div class="switch on" id="channelsSwitch"></div>
+      </div>
+    </div>
+
+    <div class="tv-stage">
+      <div class="tv-frame">
+        <div class="tv-screen channels-open" id="tvScreen">
+          <div class="tv-player">
+            <div class="fallback"></div>
+            <img id="tvBg" src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Cinematic%20aerial%20view%20of%20modern%20Shanghai%20skyline%20at%20dusk%2C%20deep%20blue%20sky%2C%20warm%20city%20lights%2C%20atmospheric%20haze%2C%20premium%20documentary%20film%20still%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9" alt="直播画面">
+          </div>
+          <div class="tv-scrim-top"></div>
+          <div class="tv-scrim-bottom"></div>
+
+          <nav class="tv-topbar">
+            <div class="tv-logo">
+              <span class="mark"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+              DodoTV
+            </div>
+            <div class="tv-tabs">
+              <span class="tv-tab active">直播</span>
+              <span class="tv-tab">首页</span>
+              <span class="tv-tab">分类</span>
+              <span class="tv-tab">我的</span>
+              <span class="tv-tab">搜索</span>
+            </div>
+            <div class="tv-top-right">
+              <span class="tv-clock">20:30</span>
+              <svg class="tv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </div>
+          </nav>
+
+          <div class="tv-now">
+            <div class="line1">
+              <span class="live-badge"><i class="dot"></i>LIVE</span>
+            </div>
+            <h1 id="tvNowName">CCTV-1 综合</h1>
+            <div class="sub">
+              <span>TVBox 直播</span><span class="sep"></span>
+              <span id="tvNowGroup">央视</span><span class="sep"></span>
+              <span id="tvElapsed">已直播 00:42:18</span>
+            </div>
+          </div>
+          <div class="tv-hints">
+            <span><kbd>OK</kbd>频道列表</span>
+            <span><kbd>← →</kbd>快速换台</span>
+            <span><kbd>MENU</kbd>直播源</span>
+          </div>
+
+          <aside class="tv-channels">
+            <div class="ch-head">
+              <div>
+                <h2>频道</h2>
+                <p id="tvChSummary">央视 · 12 个频道</p>
+              </div>
+              <button class="collapse" id="collapseChannels" title="收起">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            </div>
+            <div class="ch-source">
+              <span class="ok-dot"></span>
+              <span>直播源</span><strong>TVBox 直播</strong>
+              <span class="chev">⌄</span>
+            </div>
+            <div class="ch-tabs" id="tvTabs"></div>
+            <div class="ch-list" id="tvList"></div>
+            <div class="ch-foot">
+              <span><kbd>↑↓</kbd>选择</span>
+              <span><kbd>OK</kbd>切换</span>
+              <span><kbd>BACK</kbd>收起</span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec-grid">
+      <div class="spec"><h3><span class="num">01</span>布局优先级</h3><p>播放器全幅占据主区域，顶栏悬浮；频道栏是播放器内的 <code>372dp</code> 浮层，不常驻挤压画面，观看时可完全收起。</p></div>
+      <div class="spec"><h3><span class="num">02</span>频道选择</h3><p>分组 Tab + 竖排频道行，当前播放用品牌红淡底与声波标识；TV 焦点环为 <code>2dp</code> 白描边，与点播播放器同一套焦点语言。</p></div>
+      <div class="spec"><h3><span class="num">03</span>按键逻辑</h3><p><code>OK / ↑↓</code> 呼出频道栏，<code>←→</code> 快速换台；<code>BACK</code> 先收频道栏，再按退出；<code>MENU</code> 打开直播源管理。</p></div>
+      <div class="spec"><h3><span class="num">04</span>视觉层级</h3><p>视频上只用白字 + 黑色 scrim；面板内使用 <code>Surface / SurfaceHi</code> 四级材质，品牌红仅标记「正在播放」与主操作。</p></div>
+    </div>
+  </section>
+
+  <!-- ============================ 手机 ============================ -->
+  <section class="view" id="view-phone">
+    <div class="view-head">
+      <div>
+        <h2>移动端 · 同一套信息语言</h2>
+        <p>竖屏为「播放器 + 频道工作区」上下结构；横屏播放时频道栏变为右侧毛玻璃抽屉。无横向节目卡片，点按即切。</p>
+      </div>
+    </div>
+
+    <div class="phone-stage">
+      <div class="phone-block">
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="phone-island"></div>
+            <div class="statusbar">
+              <span>9:41</span>
+              <span class="icons">
+                <svg viewBox="0 0 24 24"><path d="M2 17h3v4H2zM7 13h3v8H7zM12 9h3v12h-3zM17 5h3v16h-3z"/></svg>
+                <svg viewBox="0 0 24 24"><path d="M12 18.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 13c2.2 0 4.2.9 5.7 2.3l-1.4 1.4A6 6 0 0 0 12 15c-1.7 0-3.2.7-4.3 1.7l-1.4-1.4A8 8 0 0 1 12 13zM12 8c3.6 0 6.9 1.5 9.3 3.9l-1.4 1.4A11 11 0 0 0 12 10c-3 0-5.7 1.2-7.9 3.3l-1.4-1.4A13 13 0 0 1 12 8z"/></svg>
+                <svg viewBox="0 0 24 24"><path d="M17 4h-2V2h-2v2h-2V2H9v2H7a3 3 0 0 0-3 3v13a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm0 16H7a1 1 0 0 1-1-1V9h12v10a1 1 0 0 1-1 1z"/></svg>
+              </span>
+            </div>
+
+            <div class="phone-head">
+              <div>
+                <h1>直播</h1>
+                <p id="phoneSummary">TVBox 直播 · 128 个频道</p>
+              </div>
+              <button class="phone-src"><span class="dot"></span>直播源</button>
+            </div>
+
+            <div class="phone-player">
+              <div class="fallback"></div>
+              <img id="phoneBg" src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Cinematic%20aerial%20view%20of%20modern%20Shanghai%20skyline%20at%20dusk%2C%20deep%20blue%20sky%2C%20warm%20city%20lights%2C%20atmospheric%20haze%2C%20premium%20documentary%20film%20still%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9" alt="">
+              <div class="scrim"></div>
+              <div class="phone-player-top">
+                <span class="live-badge"><i class="dot"></i>LIVE</span>
+                <button class="fs">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                </button>
+              </div>
+              <div class="phone-player-bottom">
+                <span class="name" id="phoneNowName">CCTV-1 综合</span>
+                <span class="time" id="phoneElapsed">00:42:18</span>
+              </div>
+            </div>
+
+            <div class="phone-ch-head">
+              <h2>频道</h2>
+              <span class="count" id="phoneChSummary">央视 · 12</span>
+              <span class="now"><i class="dot" style="width:5px;height:5px;border-radius:50%;background:var(--brand)"></i>正在播放</span>
+            </div>
+            <div class="phone-tabs" id="phoneTabs"></div>
+            <div class="phone-list" id="phoneList"></div>
+
+            <nav class="phone-nav">
+              <div class="nav-item">
+                <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg>首页
+              </div>
+              <div class="nav-item active">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>直播
+              </div>
+              <div class="nav-item">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>分类
+              </div>
+              <div class="nav-item">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的
+              </div>
+            </nav>
+          </div>
+        </div>
+        <span class="phone-label">竖屏 · 播放器与频道工作区</span>
+      </div>
+
+      <div class="phone-block">
+        <div class="phone landscape">
+          <div class="phone-screen">
+            <div class="phone-island"></div>
+            <div class="ls-player">
+              <img id="lsBg" src="https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Professional%20soccer%20stadium%20at%20night%2C%20green%20pitch%2C%20dramatic%20floodlights%2C%20wide%20broadcast%20view%2C%20cinematic%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9" alt="">
+              <div class="scrim"></div>
+            </div>
+            <div class="ls-now">
+              <span class="live-badge"><i class="dot"></i>LIVE</span>
+              <h2 id="lsNowName">CCTV-5 体育</h2>
+              <p>TVBox 直播 · 已直播 00:42:18</p>
+            </div>
+            <aside class="ls-channels">
+              <div class="ch-head">
+                <div><h2>频道</h2><p>体育 · 8 个频道</p></div>
+              </div>
+              <div class="ch-source"><span class="ok-dot"></span><span>直播源</span><strong>TVBox</strong><span class="chev">⌄</span></div>
+              <div class="ch-tabs" id="lsTabs"></div>
+              <div class="ch-list" id="lsList"></div>
+            </aside>
+          </div>
+        </div>
+        <span class="phone-label">横屏 · 播放器内频道抽屉</span>
+      </div>
+    </div>
+
+    <div class="spec-grid" style="max-width:1240px">
+      <div class="spec"><h3><span class="num">01</span>竖屏</h3><p>播放器 <code>16:9</code>、左右 <code>16dp</code> 边距；下方直接是分组 Tab 与频道行，点击即换台，当前频道滚动到可见位置。</p></div>
+      <div class="spec"><h3><span class="num">02</span>横屏</h3><p>播放器全屏，频道栏以 <code>330dp</code> 毛玻璃抽屉覆盖在画面右侧；点播放器空白处或返回键收起。</p></div>
+      <div class="spec"><h3><span class="num">03</span>触摸反馈</h3><p>频道行使用按压态而非 TV 焦点环；正在播放的声道动画与品牌红文字两端保持一致。</p></div>
+      <div class="spec"><h3><span class="num">04</span>全屏入口</h3><p>播放器右上角仅保留一个全屏按钮；音量、倍速、解码等低频操作收进全屏播放器，不干扰直播首页。</p></div>
+    </div>
+  </section>
+
+  <!-- ============================ 弹窗 ============================ -->
+  <section class="view" id="view-dialog">
+    <div class="view-head">
+      <div>
+        <h2>直播源管理 · 跟随全局颜色模式</h2>
+        <p>弃用硬编码的 <code>#1A1A1A</code> 与白色文字，改用 <code>AppColors.SurfaceHi</code>、<code>TvText.Title/Meta</code> 与 <code>Radius.Lg</code>，与「继续观看」等标准弹窗同一套材质与间距。</p>
+      </div>
+    </div>
+
+    <div class="dialog-stage">
+      <div class="dialog-block">
+        <div class="dialog-frame">
+          <div class="source-dialog">
+            <div class="dlg-head">
+              <h2>直播源管理</h2>
+              <button class="dlg-close">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+
+            <div class="dlg-group">
+              <div class="dlg-label">当前使用</div>
+              <div class="src-row selected">
+                <div class="src-main">
+                  <div class="src-name">TVBox 直播 <span class="badge using">使用中</span></div>
+                  <div class="src-url">https://example.com/tv/live.json</div>
+                </div>
+                <span class="src-check"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></span>
+              </div>
+            </div>
+
+            <div class="dlg-group">
+              <div class="dlg-label">TVBOX 配置提供</div>
+              <div class="src-row">
+                <div class="src-main">
+                  <div class="src-name">TVBox 直播 <span class="badge tvbox">TVBox</span></div>
+                  <div class="src-url">https://example.com/tv/live.json</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dlg-group">
+              <div class="dlg-label">自定义源</div>
+              <div class="src-row">
+                <div class="src-main">
+                  <div class="src-name">凤凰直播</div>
+                  <div class="src-url">https://live.example.com/phoenix.m3u8</div>
+                </div>
+                <button class="src-delete">删除</button>
+              </div>
+              <div class="src-row focused">
+                <div class="src-main">
+                  <div class="src-name">我的 TXT 源</div>
+                  <div class="src-url">https://example.com/channels.txt</div>
+                </div>
+                <button class="src-delete">删除</button>
+              </div>
+            </div>
+
+            <button class="add-source">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              添加直播源
+            </button>
+            <p class="dlg-tip">支持 m3u8 / txt / json 远程链接，由 FongMi LiveApi 自动识别解析。</p>
+          </div>
+        </div>
+        <div class="dialog-caption"><strong>TV 端 · 560dp</strong><span>标题 titleLarge · 分组标签 11sp · 行圆角 12dp · 容器圆角 20dp</span></div>
+      </div>
+
+      <div class="dialog-block">
+        <div class="dialog-frame" style="min-height:620px">
+          <div class="phone-dialog">
+            <div class="dlg-head">
+              <h2>直播源管理</h2>
+              <button class="dlg-close">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="dlg-group">
+              <div class="dlg-label">当前使用</div>
+              <div class="src-row selected">
+                <div class="src-main">
+                  <div class="src-name">TVBox 直播 <span class="badge using">使用中</span></div>
+                  <div class="src-url">example.com/tv/live.json</div>
+                </div>
+                <span class="src-check"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></span>
+              </div>
+            </div>
+            <div class="dlg-group">
+              <div class="dlg-label">自定义源</div>
+              <div class="src-row">
+                <div class="src-main">
+                  <div class="src-name">凤凰直播</div>
+                  <div class="src-url">live.example.com/phoenix.m3u8</div>
+                </div>
+                <button class="src-delete">删除</button>
+              </div>
+              <div class="src-row">
+                <div class="src-main">
+                  <div class="src-name">我的 TXT 源</div>
+                  <div class="src-url">example.com/channels.txt</div>
+                </div>
+                <button class="src-delete">删除</button>
+              </div>
+            </div>
+            <button class="add-source">＋ 添加直播源</button>
+            <p class="dlg-tip">支持 m3u8 / txt / json 远程链接</p>
+          </div>
+        </div>
+        <div class="dialog-caption"><strong>移动端 · 340dp</strong><span>同样的分组、间距与配色；触摸按压替代焦点环</span></div>
+      </div>
+    </div>
+
+    <div class="spec-grid" style="max-width:1240px; grid-template-columns:repeat(3,1fr)">
+      <div class="spec"><h3><span class="num">01</span>颜色映射</h3><p>容器 <code>SurfaceHi</code>，源行 <code>Surface</code>，焦点/按压 <code>SurfaceRaise</code>；主标题 <code>TvText.Title</code>，URL 与说明 <code>TvText.Meta/Muted</code>。</p></div>
+      <div class="spec"><h3><span class="num">02</span>选中与焦点</h3><p>选中源：<code>Brand 12%</code> 底 + 品牌红描边 + 对勾；TV 额外叠加 <code>FocusRing</code> 描边，和标准 Dialog 的 TvMenuRow 行为一致。</p></div>
+      <div class="spec"><h3><span class="num">03</span>表单</h3><p>添加源表单的 TextField 容器改为 <code>Surface</code>，指示器使用 <code>Hairline / Brand / Danger</code>；保存按钮 Brand 实底 + <code>OnBrand</code> 文字。</p></div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ============================ 数据 ============================ */
+const GROUPS = [
+  { name: '央视', channels: [
+    { name: 'CCTV-1 综合', no: '01', q: '高清' },
+    { name: 'CCTV-2 财经', no: '02', q: '高清' },
+    { name: 'CCTV-3 综艺', no: '03' },
+    { name: 'CCTV-4 中文国际', no: '04', q: '高清' },
+    { name: 'CCTV-5 体育', no: '05', q: '高清' },
+    { name: 'CCTV-6 电影', no: '06', q: '高清' },
+    { name: 'CCTV-8 电视剧', no: '08' },
+    { name: 'CCTV-9 纪录', no: '09', q: '高清' },
+    { name: 'CCTV-13 新闻', no: '13', q: '高清' },
+  ]},
+  { name: '卫视', channels: [
+    { name: '湖南卫视', no: '21', q: '高清' },
+    { name: '浙江卫视', no: '22', q: '高清' },
+    { name: '东方卫视', no: '23', q: '高清' },
+    { name: '江苏卫视', no: '24', q: '高清' },
+    { name: '北京卫视', no: '25', q: '高清' },
+    { name: '广东卫视', no: '26' },
+    { name: '深圳卫视', no: '27' },
+  ]},
+  { name: '体育', channels: [
+    { name: 'CCTV-5+ 赛事', no: '31', q: '高清' },
+    { name: '广东体育', no: '32', q: '高清' },
+    { name: '五星体育', no: '33' },
+    { name: '劲爆体育', no: '34' },
+    { name: 'ESPN', no: '35', q: '高清' },
+  ]},
+  { name: '电影', channels: [
+    { name: 'CCTV-6 电影', no: '41', q: '高清' },
+    { name: 'CHC 高清电影', no: '42', q: '高清' },
+    { name: '动作电影', no: '43' },
+    { name: '家庭影院', no: '44' },
+  ]},
+  { name: '纪录', channels: [
+    { name: 'CCTV-9 纪录', no: '51', q: '高清' },
+    { name: '金鹰纪实', no: '52' },
+    { name: 'Discovery', no: '53', q: '高清' },
+  ]},
+];
+
+const IMAGES = {
+  city: 'https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Cinematic%20aerial%20view%20of%20modern%20Shanghai%20skyline%20at%20dusk%2C%20deep%20blue%20sky%2C%20warm%20city%20lights%2C%20atmospheric%20haze%2C%20premium%20documentary%20film%20still%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9',
+  sports: 'https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Professional%20soccer%20stadium%20at%20night%2C%20green%20pitch%2C%20dramatic%20floodlights%2C%20wide%20broadcast%20view%2C%20cinematic%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9',
+  stage: 'https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=Elegant%20concert%20stage%20with%20warm%20red%20and%20gold%20lighting%2C%20live%20music%20performance%20silhouette%2C%20cinematic%20broadcast%20still%2C%20no%20text%2C%20no%20watermark&image_size=landscape_16_9'
+};
+
+const state = {
+  theme: 'dark',
+  view: 'tv',
+  browseGroup: 0,
+  current: { g: 0, c: 0 },
+  channelsOpen: true,
+};
+
+/* ============================ 渲染 ============================ */
+function eqHtml() {
+  return '<span class="eq"><i></i><i></i><i></i></span>';
+}
+
+function renderTabs(elId, variant) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.innerHTML = GROUPS.map((g, i) =>
+    `<button class="ch-tab ${i === state.browseGroup ? 'active' : ''}" data-group="${i}">${g.name}</button>`
+  ).join('');
+  el.querySelectorAll('[data-group]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.browseGroup = Number(btn.dataset.group);
+      renderAll();
+    });
+  });
+}
+
+function renderList(elId, variant) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const group = GROUPS[state.browseGroup];
+  el.innerHTML = group.channels.map((ch, ci) => {
+    const playing = state.current.g === state.browseGroup && state.current.c === ci;
+    const focused = variant === 'tv' && playing;
+    const cls = `${variant === 'phone' ? 'p-row' : 'ch-row'}${playing ? ' playing' : ''}${focused ? ' focused' : ''}`;
+    return `<button class="${cls}" data-channel="${ci}">
+      <span class="no">${ch.no}</span>
+      <span class="name">${ch.name}</span>
+      ${ch.q ? '<span class="q">' + ch.q + '</span>' : ''}
+      ${eqHtml()}
+    </button>`;
+  }).join('');
+  el.querySelectorAll('[data-channel]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ci = Number(btn.dataset.channel);
+      state.current = { g: state.browseGroup, c: ci };
+      renderAll();
+    });
+  });
+}
+
+function currentChannel() {
+  return GROUPS[state.current.g].channels[state.current.c];
+}
+
+function imageForGroup(g) {
+  if (g === 2) return IMAGES.sports;
+  if (g === 1 || g === 3) return IMAGES.stage;
+  return IMAGES.city;
+}
+
+function renderNow() {
+  const ch = currentChannel();
+  const gname = GROUPS[state.current.g].name;
+  ['tvNowName', 'phoneNowName', 'lsNowName'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = ch.name;
+  });
+  const gEl = document.getElementById('tvNowGroup');
+  if (gEl) gEl.textContent = gname;
+
+  const summary = `${gname} · ${GROUPS[state.browseGroup].channels.length} 个频道`;
+  const tvSum = document.getElementById('tvChSummary');
+  if (tvSum) tvSum.textContent = `${GROUPS[state.browseGroup].name} · ${GROUPS[state.browseGroup].channels.length} 个频道`;
+  const phoneSum = document.getElementById('phoneChSummary');
+  if (phoneSum) phoneSum.textContent = `${GROUPS[state.browseGroup].name} · ${GROUPS[state.browseGroup].channels.length}`;
+
+  const src = imageForGroup(state.current.g);
+  ['tvBg', 'phoneBg', 'lsBg'].forEach(id => {
+    const img = document.getElementById(id);
+    if (img && img.getAttribute('src') !== src) {
+      img.style.opacity = '0';
+      setTimeout(() => { img.src = src; img.style.opacity = '1'; }, 180);
+    }
+  });
+}
+
+function renderAll() {
+  renderTabs('tvTabs', 'tv');
+  renderTabs('phoneTabs', 'phone');
+  renderTabs('lsTabs', 'tv');
+  renderList('tvList', 'tv');
+  renderList('phoneList', 'phone');
+  renderList('lsList', 'tv');
+  renderNow();
+}
+
+/* ============================ 主题 / 视图 / 开关 ============================ */
+const themeToggle = document.getElementById('themeToggle');
+const themeLabel = document.getElementById('themeLabel');
+function setTheme(t) {
+  state.theme = t;
+  document.documentElement.dataset.theme = t;
+  themeLabel.textContent = t === 'dark' ? '浅色模式' : '深色模式';
+}
+themeToggle.addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
+
+document.getElementById('viewTabs').querySelectorAll('button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.view = btn.dataset.view;
+    document.querySelectorAll('#viewTabs button').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + state.view));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+});
+
+const tvScreen = document.getElementById('tvScreen');
+const channelsSwitch = document.getElementById('channelsSwitch');
+function setChannels(open) {
+  state.channelsOpen = open;
+  tvScreen.classList.toggle('channels-open', open);
+  channelsSwitch.classList.toggle('on', open);
+}
+channelsSwitch.addEventListener('click', () => setChannels(!state.channelsOpen));
+document.getElementById('collapseChannels').addEventListener('click', () => setChannels(false));
+document.querySelector('#view-tv .tv-player').addEventListener('click', () => setChannels(!state.channelsOpen));
+
+// 键盘演示：OK / ↑↓ 呼出，BACK 收起
+document.addEventListener('keydown', e => {
+  if (state.view !== 'tv') return;
+  if (['Enter', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault(); setChannels(true);
+  }
+  if (e.key === 'Escape') setChannels(false);
+});
+
+renderAll();
+setTheme('dark');
+</script>
+</body>
+</html>

@@ -181,10 +181,11 @@ val NfGridTopPadding = 18.dp
  * 顺序与隐藏由用户在顶栏管理弹窗里定），选中态落在右簇的齿轮键上。
  * 它不参与 tab 互切的栈规则（仍是 push / 出栈）。
  */
-enum class NfTab { Home, Browse, Mine, Search, Settings }
+enum class NfTab { Live, Home, Browse, Mine, Search, Settings }
 
 /** 顶栏 tab 的中文名。可管理的四颗 + 设置兜底；管理弹窗与导航条共用这一份，避免两处各写一套。 */
 internal fun NfTab.label(): String = when (this) {
+    NfTab.Live -> "直播"
     NfTab.Home -> "首页"
     NfTab.Browse -> "分类"
     NfTab.Mine -> "我的"
