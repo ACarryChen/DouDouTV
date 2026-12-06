@@ -76,8 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -234,8 +232,6 @@ fun TvDetailScreen(
     var selectedSeason by selectedSeasonState
     val epPageState = remember(mediaId) { mutableStateOf(0) }
     var epPage by epPageState
-    /** 剧集名称排序方向：true=升序（默认，与原顺序一致）/ false=降序，控制条上的排序按钮切换 */
-    val epSortAscState = remember(mediaId) { mutableStateOf(true) }
     /** 整页重建后要把焦点交回的那一集（0 = 没有），由 [LaunchedEffect] 的接址逻辑填 */
     val recallEpisodeIdState = remember(mediaId) { mutableStateOf(0L) }
     var recallEpisodeId by recallEpisodeIdState
@@ -465,12 +461,10 @@ fun TvDetailScreen(
     }
     val hasCast = tvCast.isNotEmpty()
 
-    // ---------- 分集：按季过滤 + 按名排序 + 按页切块 ----------
+    // ---------- 分集：按季过滤 + 按页切块 ----------
     val tvSeasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
-    val seasonEpisodes = remember(episodes, selectedSeason, tvSeasons, epSortAscState.value) {
-        val base = if (tvSeasons.size <= 1) episodes else episodes.filter { it.season == selectedSeason }
-        // 排序只换展示顺序：分页 / 货架 / 网格从这里取，续播锚点仍按 id 匹配不受影响
-        base.sortedByEpisodeName(epSortAscState.value)
+    val seasonEpisodes = remember(episodes, selectedSeason, tvSeasons) {
+        if (tvSeasons.size <= 1) episodes else episodes.filter { it.season == selectedSeason }
     }
     // Emby 走横向货架、每页 20；TVBox 仍是 4 列网格、每页 40
     val epsPerPage = if (isEmbySource) TV_EMBY_EPS_PAGE else TV_EPS_PAGE
@@ -547,17 +541,14 @@ fun TvDetailScreen(
     val skipPillVisible = media?.let {
         Prefs.skipIntroEnabled && it.kind == MediaKind.SERIES && it.seriesKey.isNotBlank()
     } == true
-    /** 「排序」胶囊：剧集有分集就出现，固定在跳过片头胶囊前面（两者都靠右固定） */
-    val sortPillVisible = hasEpisodes && media?.kind == MediaKind.SERIES
     /** 翻页行：多页时独立成一行，排在剧集网格右下角、主演之上。
      *  位置固定，不随每页集数浮动，遥控落点有肌肉记忆。 */
     val hasPageRow = totalPages > 1
-    /** 选集控制条只有在「多源」「多季」「排序按钮」或「有跳过片头胶囊」时才存在：
+    /** 选集控制条只有在「多源」「多季」或「有跳过片头胶囊」时才存在：
      *  它是网格首行上键的落点之一，所以条件必须和上面控制条的显示条件完全一致，
      *  否则按钮会变成按不到的孤立节点。
-     *  controlsFocusRequester 按「源首颗 → 季首颗 → 排序按钮 → 跳过片头胶囊」的顺序只挂一颗。 */
-    val hasControlAnchor = playSources.size > 1 || tvSeasons.size > 1 ||
-        skipPillVisible || sortPillVisible
+     *  controlsFocusRequester 按「源首颗 → 季首颗 → 跳过片头胶囊」的顺序只挂一颗。 */
+    val hasControlAnchor = playSources.size > 1 || tvSeasons.size > 1 || skipPillVisible
 
     // 换季 / 换源 / 翻页会换掉整组卡片，但按键落点在控制条上，控制条本身不随内容变化消失，
     // 焦点因此不会掉 —— 这里刻意不再做任何抢焦。
@@ -601,8 +592,7 @@ fun TvDetailScreen(
             mediaState, episodesState, resumeEpisodeState,
             selectedSeasonState, epPageState, recallEpisodeIdState,
             selectedPlaySourceState, showSkipDialogState, focusedEpIdState,
-            showOverflowMenuState, showScrapeDialogState, tmdbState, manualTmdbState,
-            epSortAscState
+            showOverflowMenuState, showScrapeDialogState, tmdbState, manualTmdbState
         ),
         focus = TvDetailBodyFocus(
             favoriteFocusRequester, overflowFocusRequester, playFocusRequester, controlsFocusRequester,
@@ -633,7 +623,6 @@ fun TvDetailScreen(
             totalPages = totalPages,
             embyRowState = embyRowState,
             skipPillVisible = skipPillVisible,
-            sortPillVisible = sortPillVisible,
             hasEpisodes = hasEpisodes,
             hasControlAnchor = hasControlAnchor,
             hasCast = hasCast,
@@ -664,8 +653,7 @@ private class TvDetailBodySink(
     val showOverflowMenu: MutableState<Boolean>,
     val showScrapeDialog: MutableState<Boolean>,
     val tmdb: MutableState<com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult?>,
-    val manualTmdb: MutableState<Boolean>,
-    val epSortAsc: MutableState<Boolean>
+    val manualTmdb: MutableState<Boolean>
 )
 
 /** 页面焦点锚点与落点：纯对象引用，Body 只把它们转交给各区块接线用 */
@@ -706,7 +694,6 @@ private class TvDetailBodyUi(
     val totalPages: Int,
     val embyRowState: LazyListState,
     val skipPillVisible: Boolean,
-    val sortPillVisible: Boolean,
     val hasEpisodes: Boolean,
     val hasControlAnchor: Boolean,
     val hasCast: Boolean,
@@ -745,7 +732,6 @@ private fun TvDetailScreenBody(
     var showSkipDialog by sink.showSkipDialog
     var showOverflowMenu by sink.showOverflowMenu
     var showScrapeDialog by sink.showScrapeDialog
-    var epSortAsc by sink.epSortAsc
     val item = media
     val loading = ui.loading
     val skeletonArmed = ui.skeletonArmed
@@ -768,7 +754,6 @@ private fun TvDetailScreenBody(
     val totalPages = ui.totalPages
     val embyRowState = ui.embyRowState
     val skipPillVisible = ui.skipPillVisible
-    val sortPillVisible = ui.sortPillVisible
     val hasEpisodes = ui.hasEpisodes
     val hasControlAnchor = ui.hasControlAnchor
     val hasCast = ui.hasCast
@@ -1098,9 +1083,6 @@ private fun TvDetailScreenBody(
                                 isEmbySource = isEmbySource,
                                 embyRowState = embyRowState,
                                 skipPillVisible = skipPillVisible,
-                                sortPillVisible = sortPillVisible,
-                                epSortAsc = epSortAsc,
-                                onToggleSort = { epSortAsc = !epSortAsc },
                                 onShowSkipDialog = { showSkipDialog = true },
                                 recallEpisodeId = recallEpisodeId,
                                 stand = stand,
@@ -1846,9 +1828,6 @@ private fun TvDetailEpisodesSection(
     isEmbySource: Boolean,
     embyRowState: LazyListState,
     skipPillVisible: Boolean,
-    sortPillVisible: Boolean,
-    epSortAsc: Boolean,
-    onToggleSort: () -> Unit,
     onShowSkipDialog: () -> Unit,
     recallEpisodeId: Long,
     stand: StandTarget,
@@ -1958,26 +1937,6 @@ private fun TvDetailEpisodesSection(
                 }
             }
 
-            // 「排序」胶囊：固定在跳过片头胶囊前面（同样靠右、不进左侧横滚区），
-            // 升序 ↑ / 降序 ↓ 图标随当前方向切换；点击只换展示顺序，不动焦点链。
-            if (sortPillVisible) {
-                Spacer(Modifier.width(8.dp))
-                TvPillButton(
-                    text = "",
-                    primary = false,
-                    size = TvButtonSize.Sm,
-                    icon = if (epSortAsc) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                    // 单源单季且没有跳过片头胶囊时，排序按钮就是控制条唯一元件，
-                    // 锚点得跟着挂到它，否则控制条的上键落点指向一个没挂载的节点。
-                    modifier = pillFocus.then(
-                        if (playSources.size <= 1 && tvSeasons.size <= 1 && !skipPillVisible) {
-                            Modifier.focusRequester(controlsFocusRequester)
-                        } else Modifier
-                    ),
-                    onClick = onToggleSort
-                )
-            }
-
             // 「跳过片头」胶囊：剧集 + 全局开关开启才出现，点击弹预设弹窗。
             // === 固定在外层 Row 末尾：永远不被左侧 pills 遮挡 ===
             if (skipPillVisible) {
@@ -1987,10 +1946,10 @@ private fun TvDetailEpisodesSection(
                         "跳过片头 ${fmtIntroMs(item.introSkipMs)}"
                     else "跳过片头",
                     primary = item.introSkipMs > 0,
-                    // 单源单季且没有排序按钮时胶囊就是控制条唯一元件，锚点得跟着挂到它，
+                    // 单源单季时胶囊就是控制条唯一元件，锚点得跟着挂到它，
                     // 否则控制条的上键落点指向一个没挂载的节点。
                     modifier = pillFocus.then(
-                        if (playSources.size <= 1 && tvSeasons.size <= 1 && !sortPillVisible) {
+                        if (playSources.size <= 1 && tvSeasons.size <= 1) {
                             Modifier.focusRequester(controlsFocusRequester)
                         } else Modifier
                     ),

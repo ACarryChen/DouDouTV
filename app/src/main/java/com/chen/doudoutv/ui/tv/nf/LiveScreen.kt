@@ -1,9 +1,12 @@
 package com.chen.doudoutv.ui.tv.nf
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,22 +21,31 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,15 +56,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -63,13 +82,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -83,8 +103,12 @@ import com.chen.doudoutv.core.LiveSourcePrefs
 import com.chen.doudoutv.data.live.LiveRepository
 import com.chen.doudoutv.player.LivePlayerSession
 import com.chen.doudoutv.ui.theme.AppColors
+import com.chen.doudoutv.ui.theme.Edge
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.TvText
+import com.chen.doudoutv.ui.tv.tvClaimFocusOnEnter
+import com.chen.doudoutv.ui.tv.tvFocusRing
+import com.chen.doudoutv.ui.tv.tvMoveFocus
 import com.fongmi.android.tv.bean.Group
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -93,15 +117,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * TV 端直播首页（live-tv-preview 规范）。
+ * TV 端直播首页（直播页高级质感方案）。
  *
- * 进入页面默认以页内小窗起播（16:9，内容区左上），右侧 440dp 常驻频道栏；
+ * 进入页面默认以页内小窗起播（16:9，内容区左上），右侧 30% 常驻频道栏；
  * 播放器右下角提供明确的「全屏」焦点按钮，按 OK 后容器平滑放大至全屏，
  * 同一 [LivePlayerSession] 实例承接两种形态，不重新拉流。
  *
+ * 视觉层级：节目名（Title 级）→ 频道名（Section 级）→ 元信息（Meta 级）→ 键位提示（Muted 级），
+ * 全屏只用白系一条轴拉开层级，品牌色只留给「正在播放」和可操作元素。
+ *
  * 遥控器交互：
- *   - 小窗：焦点默认落在频道列表（belowFocusRequester）；全屏按钮是独立焦点点；
- *   - 全屏：顶栏隐藏；OK / ↓ 呼出频道浮层；BACK 先收浮层、再回小窗。
+ *   - 小窗：焦点默认落在频道列表；全屏按钮是独立焦点点；
+ *   - 全屏：顶栏隐藏；OK / ↑ 唤出信息层，↓ / MENU 呼出功能面板；
+ *   - BACK 先收功能面板、再收信息层、再收频道抽屉、最后退出全屏。
  */
 @UnstableApi
 @Composable
@@ -131,6 +159,8 @@ fun LiveScreen(
     var playingChannel by remember { mutableIntStateOf(0) }
     /** 频道列表正在浏览的分组；与播放分组解耦，避免 Tab 切换打断播放 */
     var browseGroup by remember { mutableIntStateOf(0) }
+    /** 退出全屏时自增：频道列表据此把焦点送到正在播放的那一条 */
+    var playingFocusTick by remember { mutableIntStateOf(0) }
 
     /** 双形态 */
     var fullscreen by remember { mutableStateOf(false) }
@@ -245,6 +275,22 @@ fun LiveScreen(
     val drawerRequester = remember { FocusRequester() }
     val belowFocus = if (fullscreen) null else listRequester
 
+    // ---------- 入口接焦（规范 R7）----------
+    // 直播页原先完全没接这套入口接焦：上一屏销毁时焦点被 Compose 兜底到树里第一颗可聚焦元件
+    // （导航条最左边的「首页」tab），于是「已进入直播模块，焦点框却还停在首页」。
+    // 与「我的」等页同一范式：点导航条 tab 进来的，焦点留在本页那颗 tab 上（NfTabSwitch 标记），
+    // 什么时候进内容由用户按 ↓ 决定；其余进入路径（冷启动直达、从来源页/设置页返回）
+    // 把焦点交给频道列表首行，空态则交给空态里的操作按钮（两者都绑在 listRequester 上）。
+    // tick 带上 loading / error / 频道数：解析完成、空态切换后重新接一次，避免「抢焦时列表还没挂上」空转。
+    val viaTab = remember { NfTabSwitch.consume(NfTab.Live) }
+    tvClaimFocusOnEnter(
+        tick = listOf(loading, error, groups.size),
+        anchorsProvider = {
+            val tabAnchor = chrome?.tabOf(NfTab.Live)
+            if (viaTab && tabAnchor != null) listOf(tabAnchor) else listOf(listRequester)
+        }
+    )
+
     // 顶栏显隐：全屏时隐藏
     val navVisible = !fullscreen
 
@@ -258,20 +304,21 @@ fun LiveScreen(
 
     // ---------- 全屏状态机 ----------
     fun enterFullscreen() { fullscreen = true; drawerOpen = false; overlayVisible = true; toolbarOpen = false }
-    fun exitFullscreen() { fullscreen = false; drawerOpen = false; toolbarOpen = false }
+    // 退出全屏：分类条回到正在播放的那一组，并通知频道列表把焦点送回去
+    fun exitFullscreen() {
+        fullscreen = false; drawerOpen = false; toolbarOpen = false
+        browseGroup = playingGroup
+        playingFocusTick++
+    }
     fun toggleDrawer() { drawerOpen = !drawerOpen }
 
-    // Activity 级沉浸式全屏：隐藏 status/nav bar + 切横屏
-    LaunchedEffect(fullscreen) {
-        if (fullscreen) com.chen.doudoutv.core.ImmersiveHelper.enterImmersive(activity, forceLandscape = true)
-        else com.chen.doudoutv.core.ImmersiveHelper.exitImmersive(activity)
-    }
+    // TV 端窗口本身就是边到边（没有系统状态栏/导航栏），全屏与小窗只由页面内部布局完成。
+    // 之前每次切换都去改 Activity 的 requestedOrientation（横屏 ↔ 未指定）和
+    // setDecorFitsSystemWindows：窗口要重新测量布局、PlayerView 的 Surface 要重新贴图，
+    // 切换瞬间就会黑一帧 —— 这是切换时「黑一下闪一下」的来源，和 debug / release 无关。
+    // 这里不再触碰窗口级参数。
 
-    LaunchedEffect(drawerOpen) {
-        if (drawerOpen) { delay(200); runCatching { drawerRequester.requestFocus() } }
-    }
-
-    // 进度层 10s 自动收起（点播同款节奏）；功能面板展开时不显示进度层
+    // 进度层 10s 自动收起（点播同款节奏）；功能栏展开时保持常显，由 BACK 统一收起
     LaunchedEffect(fullscreen, overlayVisible, toolbarOpen) {
         if (fullscreen && overlayVisible && !toolbarOpen) {
             delay(10_000)
@@ -279,13 +326,17 @@ fun LiveScreen(
         }
     }
 
-    // ---------- Back 键分层（对齐点播：功能面板 → 进度层 → 频道浮层 → 退出全屏） ----------
-    BackHandler(enabled = fullscreen) {
+    // ---------- Back 键分层 ----------
+    // 全屏：频道浮层 → 功能栏 + 时间轴 → 退出全屏（退出后焦点落到正在播放的频道条目）
+    // 小屏：不出栈、不回首页，焦点直接回到导航条「直播」tab
+    // 播放失败遮罩吃掉一次 BACK：先让用户关掉错误卡，再谈其他层。
+    BackHandler(enabled = true) {
         when {
-            toolbarOpen -> toolbarOpen = false
-            overlayVisible -> overlayVisible = false
-            drawerOpen -> drawerOpen = false
-            else -> exitFullscreen()
+            playError != null -> playError = null
+            fullscreen && drawerOpen -> drawerOpen = false
+            fullscreen && (toolbarOpen || overlayVisible) -> { toolbarOpen = false; overlayVisible = false }
+            fullscreen -> exitFullscreen()
+            else -> chrome?.tabOf(NfTab.Live)?.let { tvMoveFocus(it) }
         }
     }
 
@@ -328,17 +379,22 @@ fun LiveScreen(
                     browseGroup = browseGroup,
                     onBrowseGroup = { browseGroup = it },
                     onSelect = { g, c -> playAt(g, c) },
+                    // 小屏频道栏的确认键：首次选中即播放；对「正在播放的同一台」再按一次
+                    // 直接进全屏，不再重复走一遍拉流 / 解析
+                    onChannelActivate = { g, c ->
+                        if (g == playingGroup && c == playingChannel) enterFullscreen()
+                        else playAt(g, c)
+                    },
                     onEnterFullscreen = { enterFullscreen() },
                     fullscreen = fullscreen,
                     drawerOpen = drawerOpen,
                     overlayVisible = overlayVisible,
                     toolbarOpen = toolbarOpen,
-                    onToggleOverlay = { overlayVisible = !overlayVisible },
-                    onToggleToolbar = { toolbarOpen = !toolbarOpen },
-                    onHideOverlay = { overlayVisible = false },
-                    onShowOverlay = { overlayVisible = true },
+                    onShowControls = { overlayVisible = true; toolbarOpen = true },
+                    onOpenDrawer = { drawerOpen = true },
                     onToggleDrawer = { toggleDrawer() },
                     onExitFullscreen = { exitFullscreen() },
+                    playingFocusTick = playingFocusTick,
                     sourceName = sourceName,
                     buffering = buffering,
                     playing = playing,
@@ -346,7 +402,6 @@ fun LiveScreen(
                     elapsedSec = elapsedSec,
                     navFocused = navFocus,
                     exoPlayer = exoPlayer,
-                    navHeightDp = shell?.navHeight ?: 56.dp,
                     listRequester = listRequester,
                     fsRequester = fsRequester,
                     drawerRequester = drawerRequester,
@@ -364,7 +419,11 @@ fun LiveScreen(
             vm = vm,
             current = NfTab.Live,
             chrome = chrome,
-            navInFlow = !fullscreen,
+            // 恒为 true：navInFlow 一旦跟随 fullscreen 变化，NfScaffold 就会在
+            // 「Column 流内 / Box 直挂」两个分支间切换，content() 整棵子树被销毁重建
+            // —— 播放器与它的 Surface 一起重建，切大小屏时黑屏并重新加载画面。
+            // 全屏时顶栏的收起由 navVisible 的高度动画完成，播放器始终留在原位。
+            navInFlow = true,
             navVisible = navVisible,
             belowFocusRequester = belowFocus,
             onTab = onTab,
@@ -429,10 +488,14 @@ private fun LiveMainSurface(
     drawerOpen: Boolean,
     overlayVisible: Boolean,
     toolbarOpen: Boolean,
-    onToggleOverlay: () -> Unit,
-    onToggleToolbar: () -> Unit,
-    onHideOverlay: () -> Unit,
-    onShowOverlay: () -> Unit,
+    /** MENU：功能栏与时间轴同步显示 */
+    onShowControls: () -> Unit,
+    /** OK：呼出左侧频道选择框 */
+    onOpenDrawer: () -> Unit,
+    /** 小屏频道栏确认：首次播放，同一条再按进全屏 */
+    onChannelActivate: (Int, Int) -> Unit,
+    /** 退出全屏时自增，频道列表据此把焦点送到正在播放的那一条 */
+    playingFocusTick: Int,
     sourceName: String,
     buffering: Boolean,
     playing: Boolean,
@@ -440,7 +503,6 @@ private fun LiveMainSurface(
     elapsedSec: Int,
     navFocused: Boolean,
     exoPlayer: ExoPlayer,
-    navHeightDp: androidx.compose.ui.unit.Dp,
     listRequester: FocusRequester,
     fsRequester: FocusRequester,
     drawerRequester: FocusRequester,
@@ -459,11 +521,17 @@ private fun LiveMainSurface(
     // 与 spacer 的 2dp 缝合计 12dp，正好对齐分类页分类栏与顶栏的间距标准
     val top = 10.dp
     val contentW = screenW - paddingX - paddingX           // 960dp@1080p TV content
+    // 播放器与节目栏之间的呼吸间隔：两块内容贴死会显得粘连，留 20dp 缝更透气
+    val gap = 20.dp
+    val avail = (contentW - gap).coerceAtLeast(0.dp)
     // 播放区固定 70%、右侧节目列表栏固定 30%：不再受固定 440dp 挤压，
     // 小屏电视上左栏比例恒定，画面不会被右侧过宽挤到变形；contentW 异常为 0 时兜底非负
-    val playerW = (contentW * 0.70f).coerceAtLeast(0.dp)
-    val panelW = (contentW * 0.30f).coerceAtLeast(0.dp)
+    val playerW = (avail * 0.70f).coerceAtLeast(0.dp)
+    val panelW = (avail * 0.30f).coerceAtLeast(0.dp)
     val playerH = playerW * (9f / 16f)
+    // 节目栏底部留白：栏体不再顶到屏幕最下沿，与播放器下方的信息区形成共同的呼吸基线。
+    // 用填充 + 内边距而不是手算高度：无外壳回退路径下没有 nav 让位，手算会平白少一截
+    val panelBottom = 40.dp
 
     // 全屏动画矩形（必须用 pixel，animateRectAsState 驱动）
     val fullPxLeft = 0f
@@ -479,9 +547,17 @@ private fun LiveMainSurface(
     val targetRect: Rect = if (fullscreen) Rect(fullPxLeft, fullPxTop, fullPxRight, fullPxBottom)
                             else Rect(smallPxLeft, smallPxTop, smallPxRight, smallPxBottom)
     val animRect by animateRectAsState(targetValue = targetRect, label = "player_rect")
+    // 圆角做「同一个 clip 节点里改半径」，而不是 0 圆角 / Radius.Lg 两种形状来回切：
+    // 切换 clip 形状会让 Compose 重建渲染层，SurfaceView 的画布层跟着换，切换瞬间容易黑一帧
+    val playerCorner by animateDpAsState(
+        targetValue = if (fullscreen) 0.dp else 20.dp,
+        animationSpec = tween(220),
+        label = "player_corner"
+    )
 
     val elapsedText = "%02d:%02d:%02d".format(elapsedSec / 3600, (elapsedSec / 60) % 60, elapsedSec % 60)
     val currentCh = groups.getOrNull(playingGroup)?.channel?.getOrNull(playingChannel)
+    val currentGroupName = groups.getOrNull(playingGroup)?.name ?: ""
 
     Box(Modifier.fillMaxSize()) {
 
@@ -496,13 +572,18 @@ private fun LiveMainSurface(
                 .padding(start = px, top = py)
                 .width(pw)
                 .height(ph)
-                .clip(if (fullscreen) RoundedCornerShape(0) else Radius.Md)
-                .background(Color.Black)
-                .then(
-                    if (!fullscreen) Modifier.border(1.dp, Color.White.copy(alpha = 0.08f), Radius.Md)
-                    else Modifier
-                )
         ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // 大容器统一 Radius.Lg（20dp），与右侧节目栏圆角一致；全屏铺满时直角
+                    .clip(RoundedCornerShape(playerCorner))
+                    .background(Color.Black)
+                    .then(
+                        if (!fullscreen) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), Radius.Lg)
+                        else Modifier
+                    )
+            ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -518,6 +599,42 @@ private fun LiveMainSurface(
                 update = { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
             )
 
+            // ---------- 小窗态：画面左上角 LIVE 标识 + 频道名 ----------
+            // 全屏时这层信息由顶部信息层承担，避免同一条信息出现两次
+            if (!fullscreen) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "LIVE",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        if (currentCh?.name?.isNotBlank() == true) {
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                currentCh.name,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             // 全屏 scrim 与两层控制（对齐点播：进度层 overlayVisible + MENU 功能面板 toolbarOpen）
             if (fullscreen) {
                 // ---------- 按键层：全屏且未展开抽屉/面板时捕获遥控器按键 ----------
@@ -529,23 +646,25 @@ private fun LiveMainSurface(
                         .focusable(interactionSource = keyInteraction)
                         .focusRequester(keyRequester)
                         .onPreviewKeyEvent { event ->
-                            if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
-                                // MENU：呼出/收起功能面板（点播同款交互）
-                                androidx.compose.ui.input.key.Key.Menu -> {
-                                    onToggleToolbar(); true
+                                // MENU：功能栏与时间轴同步显示（不在这里做收起，收起统一走 BACK）
+                                Key.Menu -> {
+                                    onShowControls(); true
                                 }
-                                // ↑/OK：唤出进度层
-                                androidx.compose.ui.input.key.Key.DirectionUp,
-                                androidx.compose.ui.input.key.Key.DirectionCenter,
-                                androidx.compose.ui.input.key.Key.Enter -> {
-                                    if (!overlayVisible && !toolbarOpen) {
-                                        onShowOverlay(); true
-                                    } else false
+                                // ↑ / ↓：只换上下频道，不再用 ↓ 呼出功能栏
+                                Key.DirectionUp -> {
+                                    onSelect(playingGroup, (playingChannel - 1).coerceAtLeast(0))
+                                    true
                                 }
-                                // ↓：直接开功能面板
-                                androidx.compose.ui.input.key.Key.DirectionDown -> {
-                                    if (!toolbarOpen) { onToggleToolbar(); true } else false
+                                Key.DirectionDown -> {
+                                    val last = (groups.getOrNull(playingGroup)?.channel?.size ?: 1) - 1
+                                    onSelect(playingGroup, (playingChannel + 1).coerceAtMost(last))
+                                    true
+                                }
+                                // OK：呼出左侧频道选择框
+                                Key.DirectionCenter, Key.Enter -> {
+                                    onOpenDrawer(); true
                                 }
                                 else -> false
                             }
@@ -556,9 +675,9 @@ private fun LiveMainSurface(
                     }
                 }
 
-                // 顶栏信息（点播 TvProgressBar 标题层样式）
+                // 顶栏信息（点播 TvProgressBar 标题层样式）；MENU 时与功能栏同步显示
                 AnimatedVisibility(
-                    visible = overlayVisible && !toolbarOpen,
+                    visible = overlayVisible,
                     enter = fadeIn(), exit = fadeOut(),
                     modifier = Modifier.align(Alignment.TopCenter)
                 ) {
@@ -580,115 +699,104 @@ private fun LiveMainSurface(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("${groups.getOrNull(playingGroup)?.name ?: ""} · $sourceName", color = Color.White, fontSize = 10.5.sp)
+                                    Text(currentGroupName, color = Color.White, fontSize = 10.5.sp)
                                 }
                             }
-                        }
-                    }
-                }
-
-                // ---------- 进度层（点播 TvProgressBar 样式：时长 pill + 直播条 + 提示行） ----------
-                AnimatedVisibility(
-                    visible = overlayVisible && !toolbarOpen,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f)))
-                            .padding(start = 44.dp, end = 44.dp, top = 24.dp, bottom = 34.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            // 直播条：品牌色实条延伸全宽（无进度概念，替代点播 SeekBar）
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("直播", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
-                                Spacer(Modifier.width(10.dp))
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(Color.White.copy(alpha = 0.16f))
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(AppColors.Brand)
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                                ) {
-                                    Text(elapsedText, color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                }
-                            }
-                            // 提示行（点播 meta 行样式：10sp 半透明）
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (sourceName.isNotBlank()) {
+                                Spacer(Modifier.width(12.dp))
                                 Text(
-                                    if (buffering && !playing) "缓冲中…"
-                                    else if (playing) "直播中"
-                                    else "已暂停",
-                                    color = if (buffering && !playing) AppColors.Brand else Color.White.copy(alpha = 0.55f),
-                                    fontSize = 10.sp
+                                    sourceName,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1
                                 )
-                                Spacer(Modifier.weight(1f))
-                                Text("MENU 功能面板 · OK 频道列表", color = Color.White.copy(alpha = 0.4f), fontSize = 10.sp)
                             }
                         }
                     }
                 }
 
-                // ---------- 功能面板（点播 TvFunctionPanel 样式：底部渐变 + TvChip 按钮行） ----------
+                // ---------- 底部控制层：时间轴 + 功能栏（垂直排列，一体显示） ----------
+                // 与手机端一致：时间轴在上，功能栏紧贴其下，中间不再夹任何说明文字，
+                // 两块共用一个容器、一层渐变与内边距，整体更紧凑。
                 AnimatedVisibility(
-                    visible = toolbarOpen,
+                    visible = overlayVisible || toolbarOpen,
                     enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
                     exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) {
-                    val toolbarRequester = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { delay(250); runCatching { toolbarRequester.requestFocus() } }
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)))
-                            .padding(start = 44.dp, end = 44.dp, top = 28.dp, bottom = 34.dp)
+                            .padding(start = 44.dp, end = 44.dp, top = 24.dp, bottom = 34.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiveTvChip(
-                                label = if (playing) "⏸ 暂停" else "▶ 播放",
-                                onClick = onPlayToggle,
-                                requester = toolbarRequester
-                            )
-                            LiveTvChip(
-                                label = "⧐ 上一台",
-                                onClick = { onSelect(playingGroup, (playingChannel - 1).coerceAtLeast(0)) }
-                            )
-                            LiveTvChip(
-                                label = "下一台 ⧘",
-                                onClick = {
-                                    val max = (groups.getOrNull(playingGroup)?.channel?.size ?: 1) - 1
-                                    onSelect(playingGroup, (playingChannel + 1).coerceAtMost(max))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (overlayVisible) {
+                                // 直播条：品牌色实条延伸全宽（无进度概念，替代点播 SeekBar）
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("直播", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(AppColors.Brand)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.14f))
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(elapsedText, color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                    }
                                 }
-                            )
-                            LiveTvChip(label = "☰ 频道", onClick = { onToggleDrawer() })
-                            LiveTvChip(label = "⛭ 直播源", onClick = { onOpenSourceDialog() })
-                            LiveTvChip(label = "⤡ 退出全屏", onClick = { onExitFullscreen() })
+                            }
+                            if (toolbarOpen) {
+                                val toolbarRequester = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { delay(250); runCatching { toolbarRequester.requestFocus() } }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    LiveTvChip(
+                                        label = if (playing) "暂停" else "播放",
+                                        onClick = onPlayToggle,
+                                        requester = toolbarRequester
+                                    )
+                                    LiveTvChip(
+                                        label = "上一台",
+                                        onClick = { onSelect(playingGroup, (playingChannel - 1).coerceAtLeast(0)) }
+                                    )
+                                    LiveTvChip(
+                                        label = "下一台",
+                                        onClick = {
+                                            val max = (groups.getOrNull(playingGroup)?.channel?.size ?: 1) - 1
+                                            onSelect(playingGroup, (playingChannel + 1).coerceAtMost(max))
+                                        }
+                                    )
+                                    LiveTvChip(
+                                        label = "频道",
+                                        onClick = { onToggleDrawer() }
+                                    )
+                                    LiveTvChip(label = "直播源", onClick = { onOpenSourceDialog() })
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 加载 / 失败 覆盖层
+            // 加载中：失败卡出现后立即让位，两层文字不再叠在一起
             AnimatedVisibility(
-                visible = buffering && !playing,
+                visible = buffering && !playing && playError == null,
                 enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -700,68 +808,117 @@ private fun LiveMainSurface(
                     }
                 }
             }
+            // 播放失败：纯文字提示，不提供任何操作按钮、也不抢焦点 ——
+            // 用户直接按 OK 留在频道栏另选一台即可（小屏再按一次同一台还能直接进全屏）
             AnimatedVisibility(
                 visible = playError != null,
                 enter = fadeIn(), exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("⚠", color = AppColors.Danger, fontSize = 28.sp)
-                        Text("该频道暂时无法播放", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(playError ?: "可切换其他频道或检查直播源", color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp)
-                    }
+                LiveErrorOverlay(
+                    message = playError ?: "可切换其他频道或检查直播源"
+                )
+            }
+            }
+
+            // ---------- 小窗态：右下角播放 / 全屏控制 ----------
+            // 放在画面容器的兄弟层而不是子层：PlayerView 会抢走内部焦点，
+            // 按钮塞进画面里就再也拿不到焦点。定位仍跟随动画矩形，全屏动画中不错位
+            if (!fullscreen) {
+                // 小窗控制按钮的左右落点全部显式交棒（规范 R1 / R8）。
+                // 原来只在 Row 上挂 focusProperties { right = listRequester }：列表首行在 Lazy 容器里，
+                // requestFocus 一失败，focusProperties 就把 Right 判成「无路可走」并吃掉按键 ——
+                // 用户看到的就是「焦点在暂停 / 全屏按钮上按 → 没反应」；Left 则落到默认几何搜索，
+                // 一圈找下来跳去顶栏。改由 nfFocusRoute 延后一帧交棒，两个方向都有确定落点。
+                val playRequester = remember { FocusRequester() }
+                Row(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        icon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "暂停" else "播放",
+                        onClick = onPlayToggle,
+                        requester = playRequester,
+                        // 按钮组最左一颗：向左到头，别把焦点甩到顶栏
+                        modifier = Modifier.nfFocusRoute(
+                            left = FocusRequester.Cancel,
+                            right = fsRequester
+                        )
+                    )
+                    FullscreenButton(
+                        requester = fsRequester,
+                        onClick = onEnterFullscreen,
+                        modifier = Modifier.nfFocusRoute(
+                            left = playRequester,
+                            right = listRequester
+                        )
+                    )
                 }
             }
         }
 
-        // ========== 小窗形态：右下全屏按钮 + 频道信息 + 常驻侧栏 ==========
+        // ========== 小窗形态：播放器下方信息区 + 常驻侧栏 ==========
         if (!fullscreen) {
-            // 频道信息：播放器下方
+            // 信息区三段式：节目名（Title）→ 播放状态（Body）→ 已直播时长（Meta）
             Box(
                 Modifier
-                    .padding(start = paddingX, top = top + playerH + 18.dp)
+                    .padding(start = paddingX, top = top + playerH + 20.dp)
                     .width(playerW)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(currentCh?.name ?: "", color = TvText.Title, fontSize = 24.sp, fontWeight = FontWeight(700))
-                    Text(
-                        "${groups.getOrNull(playingGroup)?.name ?: ""} · 已直播 $elapsedText",
-                        color = TvText.Meta, fontSize = 12.sp
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            currentCh?.name ?: "",
+                            color = TvText.Title,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        if (currentGroupName.isNotBlank()) {
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                Modifier
+                                    .clip(Radius.Sm)
+                                    .background(AppColors.Brand.copy(alpha = 0.16f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(currentGroupName, color = AppColors.Brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (playing) {
+                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
+                            Spacer(Modifier.width(6.dp))
+                            Text("直播中", color = TvText.Body, fontSize = 12.sp)
+                        } else {
+                            Text(
+                                if (buffering) "缓冲中…" else "已暂停",
+                                color = TvText.Body,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("已直播", color = TvText.Meta, fontSize = 12.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(elapsedText, color = TvText.Meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
                 }
-            }
-
-            // 全屏按钮 + 播放按钮：播放器右下
-            // coerceAtLeast 兜底：小屏 / 配置变化瞬间 playerW 可能算出负值，
-            // Compose padding 不接受负数会直接抛 IllegalArgumentException 崩溃
-            Row(
-                Modifier
-                    .padding(
-                        start = (paddingX + playerW - 140.dp).coerceAtLeast(0.dp),
-                        top = (top + playerH - 44.dp).coerceAtLeast(0.dp)
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    text = if (playing) "暂停" else "播放",
-                    icon = if (playing) "⏸" else "▶",
-                    onClick = onPlayToggle
-                )
-                FullscreenButton(
-                    requester = fsRequester,
-                    onClick = onEnterFullscreen
-                )
             }
 
             // 右侧常驻频道栏（小窗形态）
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = paddingX, top = top)
+                    .padding(end = paddingX, top = top, bottom = panelBottom)
                     .width(panelW)
-                    .fillMaxSize()
+                    .fillMaxHeight()
+                    // 从频道列表按 ← 直接聚焦到播放器右下的全屏按钮（焦点连线的另一端）
+                    .focusProperties { left = fsRequester }
             ) {
                 ChannelPanel(
                     groups = groups,
@@ -770,25 +927,32 @@ private fun LiveMainSurface(
                     playingChannel = playingChannel,
                     sourceName = sourceName,
                     onBrowseGroup = onBrowseGroup,
-                    onSelect = onSelect,
+                    // 小屏：首次 OK 播放，对正在播放的同一条再按 OK 进全屏
+                    onSelect = onChannelActivate,
                     drawerMode = false,
                     panelRequester = listRequester,
                     onOpenSourceDialog = onOpenSourceDialog,
                     onToggleDrawer = onToggleDrawer,
                     collapsible = false,
-                    drawerOpen = false
+                    drawerOpen = false,
+                    playingFocusTick = playingFocusTick
                 )
             }
         }
 
-        // ========== 全屏浮层：右侧频道抽屉 ==========
+        // ========== 全屏浮层：左侧频道选择框（垂直居中） ==========
+        // 全屏按 OK 呼出。贴左侧、上下留等量边距（= 垂直居中），
+        // 宽度按大屏取 420dp；背景 60% 透出画面，不切断直播的临场感。
         AnimatedVisibility(
             visible = fullscreen && drawerOpen,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 28.dp, top = 82.dp, bottom = 26.dp)
-                .width(372.dp)
+                .align(Alignment.CenterStart)
+                .padding(start = 28.dp, top = 28.dp, bottom = 28.dp)
+                // 宽度按屏宽取三成并封顶：默认分支下 420dp 在 960dp 宽的屏上显得过宽，
+                // 收窄后只占左侧一条，露出更多直播画面
+                .width((screenW * 0.30f).coerceIn(280.dp, 340.dp))
+                .fillMaxHeight()
         ) {
             ChannelPanel(
                 groups = groups,
@@ -797,13 +961,15 @@ private fun LiveMainSurface(
                 playingChannel = playingChannel,
                 sourceName = sourceName,
                 onBrowseGroup = onBrowseGroup,
+                // 选择后保持常驻，只在 BACK 时才收起
                 onSelect = onSelect,
                 drawerMode = true,
                 panelRequester = drawerRequester,
                 onOpenSourceDialog = onOpenSourceDialog,
                 onToggleDrawer = onToggleDrawer,
                 collapsible = true,
-                drawerOpen = true
+                drawerOpen = true,
+                playingFocusTick = playingFocusTick
             )
         }
     }
@@ -817,52 +983,127 @@ private fun LiveMainSurface(
 @Composable
 private fun FullscreenButton(
     requester: FocusRequester,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Box(
-        Modifier
+        modifier
             .clip(Radius.Md)
             .background(
                 if (focused) AppColors.Brand
                 else Color.White.copy(alpha = 0.12f)
             )
-            .border(1.5.dp, if (focused) AppColors.FocusRing else Color.White.copy(alpha = 0.24f), Radius.Md)
-            .focusable(interactionSource = interaction)
+            .then(
+                if (focused) Modifier
+                else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), Radius.Md)
+            )
+            .scale(if (focused) 1.045f else 1f)
+            .tvFocusRing(focused, 12.dp)
             .focusRequester(requester)
             .clickable(indication = null, interactionSource = interaction) { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("全屏", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight(600))
-            Text("⤢", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+            Text(
+                "全屏",
+                color = if (focused) AppColors.OnBrand else Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            androidx.compose.material3.Icon(
+                imageVector = Icons.Filled.Fullscreen,
+                contentDescription = null,
+                tint = if (focused) AppColors.OnBrand else Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
 
+/** 播放 / 暂停图标按钮（播放器右下，TV 焦点按钮） */
 @Composable
-private fun IconButton(text: String, icon: String, onClick: () -> Unit) {
+private fun IconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    requester: FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Box(
-        Modifier
+        modifier
             .clip(Radius.Md)
-            .background(if (focused) AppColors.SurfaceRaise else Color.White.copy(alpha = 0.12f))
-            .border(1.5.dp, if (focused) AppColors.FocusRing else Color.White.copy(alpha = 0.18f), Radius.Md)
-            .focusable(interactionSource = interaction)
+            .background(if (focused) AppColors.Brand else Color.White.copy(alpha = 0.12f))
+            .then(
+                if (focused) Modifier
+                else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), Radius.Md)
+            )
+            .scale(if (focused) 1.045f else 1f)
+            .tvFocusRing(focused, 12.dp)
+            .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
             .clickable(indication = null, interactionSource = interaction) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .size(36.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(icon, color = Color.White, fontSize = 14.sp)
+        androidx.compose.material3.Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (focused) AppColors.OnBrand else Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/**
+ * 播放失败卡：图标 + 标题 + 说明，纯文字提示。
+ *
+ * 全屏 / 小屏统一：不给「重新加载 / 切换直播源」按钮，也不抢焦点 ——
+ * 失败的退路是「在频道栏换一台」，而不是反复重拉同一条失效线路。
+ * 需要换源时，频道栏顶部本身就是直播源入口。
+ */
+@Composable
+private fun LiveErrorOverlay(message: String) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(Radius.Md)
+                    .background(AppColors.Danger.copy(alpha = 0.14f))
+                    .border(1.dp, AppColors.Danger.copy(alpha = 0.32f), Radius.Md),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = AppColors.Danger,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                "该频道暂时无法播放",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(message, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp)
+        }
     }
 }
 
 /**
  * 共用频道面板。
- * drawerMode=true  → 全屏浮层：SurfaceHi + 圆角 + 毛玻璃背景
+ * drawerMode=true  → 全屏浮层：SurfaceHi + 圆角 + 细描边
  * drawerMode=false → 小窗常驻：跟页面 Surface 融合
  */
 @Composable
@@ -879,18 +1120,24 @@ private fun ChannelPanel(
     onOpenSourceDialog: () -> Unit,
     onToggleDrawer: () -> Unit,
     collapsible: Boolean,
-    drawerOpen: Boolean
+    drawerOpen: Boolean,
+    /** 退出全屏时自增：小屏下把焦点与滚动位置送到正在播放的那一条 */
+    playingFocusTick: Int
 ) {
     // 面板本体只做纯内容 + 背景/圆角；位置和尺寸由调用方控制。
-    // 背景一律半透明主题色：压在页面主题底色上，与分类页观感统一，不再是实心浅色块
+    // 小窗态：40% 半透明主题色 + 圆角描边，透出外壳光晕背景，替代原先的实心浅色块；
+    // 全屏频道选择框：70% 半透明，既保证文字可读、又让直播画面透出来
     Box(
         Modifier.fillMaxSize()
             .then(
                 if (drawerMode) Modifier
                     .clip(Radius.Lg)
-                    .background(AppColors.SurfaceHi.copy(alpha = 0.88f))
+                    .background(AppColors.SurfaceHi.copy(alpha = 0.70f))
                     .border(1.dp, AppColors.Hairline.copy(alpha = 0.14f), Radius.Lg)
-                else Modifier.background(AppColors.Surface.copy(alpha = 0.78f))
+                else Modifier
+                    .clip(Radius.Lg)
+                    .background(AppColors.Surface.copy(alpha = 0.40f))
+                    .border(1.dp, AppColors.Hairline.copy(alpha = 0.14f), Radius.Lg)
             )
     ) {
         Column(
@@ -909,8 +1156,8 @@ private fun ChannelPanel(
                         .weight(1f)
                         .clip(Radius.Md)
                         .background(if (srcFocused) AppColors.SurfaceRaise else AppColors.SurfaceHi.copy(alpha = 0.65f))
-                        .border(1.dp, if (srcFocused) AppColors.FocusRing else AppColors.Hairline, Radius.Md)
-                        .focusable(interactionSource = srcInteraction)
+                        .border(1.dp, if (srcFocused) Color.Transparent else AppColors.Hairline, Radius.Md)
+                        .tvFocusRing(srcFocused, 12.dp)
                         .clickable(indication = null, interactionSource = srcInteraction) { onOpenSourceDialog() }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -919,11 +1166,21 @@ private fun ChannelPanel(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         sourceName.ifBlank { "未配置直播源" },
-                        color = TvText.Title, fontSize = 13.sp, fontWeight = FontWeight(600),
-                        maxLines = 1, softWrap = false
+                        color = TvText.Title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Spacer(Modifier.weight(1f))
                     Text("${groups.size} 分类", color = TvText.Muted, fontSize = 11.sp)
+                    Spacer(Modifier.width(4.dp))
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = TvText.Muted,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
                 if (collapsible) {
                     Spacer(Modifier.width(6.dp))
@@ -933,13 +1190,18 @@ private fun ChannelPanel(
                         Modifier
                             .clip(Radius.Md)
                             .background(if (closeFocused) AppColors.SurfaceRaise else Color.Transparent)
-                            .border(1.dp, if (closeFocused) AppColors.FocusRing else AppColors.Hairline, Radius.Md)
-                            .focusable(interactionSource = closeInteraction)
+                            .border(1.dp, if (closeFocused) Color.Transparent else AppColors.Hairline, Radius.Md)
+                            .tvFocusRing(closeFocused, 12.dp)
                             .clickable(indication = null, interactionSource = closeInteraction) { onToggleDrawer() }
                             .size(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("✕", color = TvText.Meta, fontSize = 12.sp, fontWeight = FontWeight(700))
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭频道列表",
+                            tint = TvText.Meta,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
@@ -947,8 +1209,12 @@ private fun ChannelPanel(
             val tabState = rememberLazyListState()
             LazyRow(
                 state = tabState,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    // 右缘渐隐：分类多于一行时提示「还有更多」，不再硬切在栏边
+                    .fadeEdge(horizontal = true, length = 28.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(groups) { idx, g ->
@@ -966,11 +1232,11 @@ private fun ChannelPanel(
                             .border(
                                 1.dp,
                                 when { selected -> AppColors.Brand.copy(alpha = 0.4f)
-                                       focused -> AppColors.FocusRing
+                                       focused -> Color.Transparent
                                        else -> Color.Transparent },
                                 Radius.Md
                             )
-                            .focusable(interactionSource = interaction)
+                            .tvFocusRing(focused, 12.dp)
                             .clickable(indication = null, interactionSource = interaction) { onBrowseGroup(idx) }
                             .padding(horizontal = 11.dp, vertical = 5.dp)
                     ) {
@@ -980,10 +1246,10 @@ private fun ChannelPanel(
                                 color = when { selected -> AppColors.Brand
                                             focused -> TvText.Title
                                             else -> TvText.Meta },
-                                fontSize = 12.sp, fontWeight = FontWeight(600)
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.width(5.dp))
-                            Text(g.channel.size.toString(), color = TvText.Muted, fontSize = 10.sp)
+                            Text(g.channel.size.toString(), color = TvText.Muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
@@ -992,16 +1258,52 @@ private fun ChannelPanel(
             // 频道行
             val safeBrowse = browseGroup.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
             val currentGroup = groups.getOrNull(safeBrowse)
+            // 全屏选择框打开：先滚到正在播放的频道，再把焦点交给它 ——
+            // 不再每次从列表首项开始，用户一眼就看到「现在在放哪一台」。
+            // 只以「打开」为触发条件：在框内切分类时不重跑，避免把焦点从分类条上拽走。
+            val channelListState = rememberLazyListState()
+            LaunchedEffect(drawerMode, drawerOpen, groups.size) {
+                if (!drawerMode || !drawerOpen) return@LaunchedEffect
+                if (safeBrowse == playingGroup) {
+                    channelListState.scrollToItem(playingChannel.coerceAtLeast(0))
+                }
+                withFrameNanos { }
+                if (!runCatching { panelRequester.requestFocus() }.getOrDefault(false)) {
+                    delay(120)
+                    runCatching { panelRequester.requestFocus() }
+                }
+            }
+            // 从全屏退回小屏：先把列表滚到正在播放的频道，再把焦点交给它，
+            // 用户回到小屏第一眼就站在当前节目上，可以直接继续操作
+            LaunchedEffect(playingFocusTick) {
+                if (playingFocusTick <= 0 || drawerMode) return@LaunchedEffect
+                if (safeBrowse == playingGroup) {
+                    channelListState.scrollToItem(playingChannel.coerceAtLeast(0))
+                }
+                withFrameNanos { }
+                if (!runCatching { panelRequester.requestFocus() }.getOrDefault(false)) {
+                    delay(100)
+                    runCatching { panelRequester.requestFocus() }
+                }
+            }
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 24.dp, start = 12.dp, end = 12.dp),
+                state = channelListState,
+                modifier = Modifier
+                    // weight 而不是 fillMaxSize：面板里还有上方的源选择框与分类条，
+                    // 列表只吃剩余高度，不再把整块面板撑满
+                    .weight(1f)
+                    // 底缘渐隐：列表在底部被切断时提示「还有更多频道」
+                    .fadeEdge(horizontal = false, length = 32.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp, start = 12.dp, end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (currentGroup != null) {
                     itemsIndexed(currentGroup.channel) { idx, ch ->
                         val playing = safeBrowse == playingGroup && idx == playingChannel
-                        val isFirstInList = idx == 0
-                        val requester = if (isFirstInList) panelRequester else null
+                        // 焦点落点：当前分组优先落在正在播放的频道上；看别的分组时退回首项，
+                        // 保证小窗态导航条 ↓ 始终有一条能落地的路
+                        val anchorIdx = if (safeBrowse == playingGroup) playingChannel else 0
+                        val requester = if (idx == anchorIdx) panelRequester else null
                         ChannelRow(
                             channel = ch,
                             playing = playing,
@@ -1011,23 +1313,52 @@ private fun ChannelPanel(
                     }
                 }
             }
-
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("↑↓ 选择 · OK 换台", color = TvText.Muted, fontSize = 10.sp)
-                Spacer(Modifier.weight(1f))
-                Text("BACK 返回", color = TvText.Muted, fontSize = 10.sp)
-            }
         }
     }
 }
 
 /**
+ * 列表边缘渐隐。
+ *
+ * 用 Offscreen 合成层 + DstIn 做真正的 alpha 遮罩：
+ * 先画内容，再用「不透明→透明」的渐变做 DstIn，保留内容里渐变不透明的部分 ——
+ * 内容在边缘处逐渐变透明，露出面板底色。
+ * 不能用一叠同色蒙版糊，那样只是盖住内容，边缘依旧是一条硬线。
+ */
+private fun Modifier.fadeEdge(horizontal: Boolean, length: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val span = if (horizontal) size.width else size.height
+            val fade = length.toPx().coerceAtMost(span)
+            if (fade <= 0f) return@drawWithContent
+            val edge = span - fade
+            // 渐变两端：靠内容一侧全不透明，边缘一侧全透明
+            val brush = if (horizontal) {
+                Brush.horizontalGradient(
+                    0f to Color.Black,
+                    edge / span to Color.Black,
+                    1f to Color.Transparent
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to Color.Black,
+                    edge / span to Color.Black,
+                    1f to Color.Transparent
+                )
+            }
+            // DstIn：保留已有内容中「被新绘制区域覆盖」的部分
+            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+        }
+
+/**
  * 直播源切换选择器：直接列出全部可用直播源（自定义 / 来源页 LIVE / TVBox / 内置），
- * 点选即切换生效。替代原配置管理弹窗 —— 切源不再进二级配置窗口。
+ * 点选即切换生效。
+ *
+ * 视觉规范与「切换来源 / 线路」弹窗（NfScopeDrawer）完全一致：
+ * 居中 Dialog、SurfaceHi 面板 + Radius.Lg + 1dp HairlineStrong 描边、24dp / 22dp 内边距、
+ * 标题 titleLarge + 数量 labelSmall、行圆角 Radius.Md / 16dp·13dp 内边距、
+ * 焦点态品牌底、选中态白 12% + 品牌色「使用中」、bodyLarge 文案。
  */
 @Composable
 private fun LiveSourcePicker(
@@ -1037,51 +1368,60 @@ private fun LiveSourcePicker(
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(160); runCatching { firstFocus.requestFocus() } }
-    BackHandler(onBack = onDismiss)
-    Box(
-        Modifier
-            .fillMaxSize()
-            // 置于最上层：确保遮罩与卡片压过顶栏（与 NfScaffold 同父时 zIndex 决定层级）
-            .zIndex(999f)
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            ) { onDismiss() },
-        contentAlignment = Alignment.Center
+    // 打开即抢焦：挂载顺序没保证，抢空了等一帧再补抢
+    LaunchedEffect(Unit) {
+        if (!runCatching { firstFocus.requestFocus() }.getOrDefault(false)) {
+            withFrameNanos { }
+            if (!runCatching { firstFocus.requestFocus() }.getOrDefault(false)) {
+                delay(140)
+                runCatching { firstFocus.requestFocus() }
+            }
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        // 卡片本体：拦截点击穿透到遮罩。单列内容较窄，宽度收到 360dp，仅保留垂直滚动
-        Box(
-            Modifier
-                .width(360.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                .background(AppColors.SurfaceHi)
-                .border(1.dp, AppColors.Hairline.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }
-                ) { }
-        ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("切换直播源", color = TvText.Title, fontSize = 17.sp, fontWeight = FontWeight(700))
-                    Spacer(Modifier.width(10.dp))
-                    Text("${sources.size} 个可用", color = TvText.Muted, fontSize = 11.5.sp)
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val panelWidth = (maxWidth * 0.56f).coerceIn(520.dp, 1000.dp)
+            val panelHeight = (maxHeight * 0.70f).coerceAtMost(620.dp)
+            Column(
+                Modifier
+                    .width(panelWidth)
+                    .height(panelHeight)
+                    .background(AppColors.SurfaceHi, Radius.Lg)
+                    .border(1.dp, Edge.HairlineStrong, Radius.Lg)
+                    .padding(horizontal = 24.dp, vertical = 22.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "切换直播源",
+                        color = TvText.Title,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "${sources.size} 个可用",
+                        color = TvText.Muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
+                Spacer(Modifier.height(16.dp))
                 if (sources.isEmpty()) {
                     Text(
                         "暂无可用直播源",
-                        color = TvText.Muted, fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 26.dp)
+                        color = TvText.Muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp, top = 10.dp)
                     )
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 380.dp).padding(bottom = 6.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         itemsIndexed(sources) { idx, s ->
-                            SourcePickRow(
+                            LiveSourceRow(
                                 source = s,
                                 selected = s.url == currentUrl,
                                 requester = if (idx == 0) firstFocus else null,
@@ -1090,17 +1430,14 @@ private fun LiveSourcePicker(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp)) {
-                    Text("↑↓ 选择 · OK 切换 · BACK 返回", color = TvText.Meta, fontSize = 11.sp)
-                }
             }
         }
     }
 }
 
-/** 选择器行：样式与频道行同构（焦点环 / 选中 Brand 高亮 / 使用中徽章） */
+/** 直播源行：与「切换来源 / 线路」弹窗的左列来源行（NfSourceRow）同规格 */
 @Composable
-private fun SourcePickRow(
+private fun LiveSourceRow(
     source: LiveSourcePrefs.LiveSource,
     selected: Boolean,
     requester: FocusRequester?,
@@ -1108,49 +1445,42 @@ private fun SourcePickRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val bg = when {
-        selected -> AppColors.Brand.copy(alpha = 0.14f)
-        focused -> AppColors.SurfaceRaise
-        else -> Color.Transparent
-    }
-    val border = when {
-        selected -> AppColors.Brand.copy(alpha = 0.45f)
-        focused -> AppColors.FocusRing
-        else -> Color.Transparent
-    }
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
             .clip(Radius.Md)
-            .background(bg)
-            .border(1.dp, border, Radius.Md)
-            .focusable(interactionSource = interaction)
+            .background(
+                when {
+                    // 焦点落在品牌底上，浅色主题下 50% 透明会把品牌色冲淡、白字读不出，落实底
+                    focused -> if (AppColors.lightOn()) AppColors.Brand else AppColors.Brand.copy(alpha = 0.5f)
+                    selected -> if (AppColors.lightOn()) Color.Black.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.12f)
+                    else -> AppColors.Surface.copy(alpha = 0.6f)
+                }
+            )
+            .tvFocusRing(focused)
             .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-            .clickable(indication = null, interactionSource = interaction) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp)
     ) {
-        Column(Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .background(if (selected) AppColors.Brand else TvText.Muted, RoundedCornerShape(50))
+            )
             Text(
                 source.name,
-                color = if (selected) AppColors.Brand else TvText.Title,
-                fontSize = 13.5.sp,
+                color = if (focused) Color.White else if (selected) TvText.Title else TvText.Section,
+                style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1
-            )
-            Text(
-                source.url,
-                color = TvText.Meta, fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
                 maxLines = 1,
-                modifier = Modifier.padding(top = 2.dp)
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-        }
-        Spacer(Modifier.width(10.dp))
-        when {
-            selected -> Text("使用中", color = AppColors.Brand, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-            source.fromTvBox -> Text("TVBox", color = TvText.Muted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+            when {
+                selected -> Text("使用中", color = AppColors.Brand, style = MaterialTheme.typography.labelMedium)
+                source.fromTvBox -> Text("TVBox", color = TvText.Muted, style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
@@ -1164,12 +1494,18 @@ private fun ChannelRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val bg = when { playing -> AppColors.Brand.copy(alpha = 0.14f)
-                    focused -> AppColors.SurfaceRaise
+    // 焦点态优先于播放选中态：正在播的行同时被遥控器指着时，
+    // 必须让焦点环胜出，否则用户分不清「焦点在哪」
+    val bg = when { focused -> AppColors.SurfaceRaise
+                    playing -> AppColors.Brand.copy(alpha = 0.14f)
                     else -> Color.Transparent }
-    val border = when { playing -> AppColors.Brand.copy(alpha = 0.45f)
-                        focused -> AppColors.FocusRing
+    // 焦点环由 tvFocusRing 统一绘制（白线 + 内侧 keyline），此处只在播放态描品牌色边
+    val border = when { focused -> Color.Transparent
+                        playing -> AppColors.Brand.copy(alpha = 0.45f)
                         else -> Color.Transparent }
+    val nameColor = when { focused -> TvText.Title
+                           playing -> AppColors.Brand
+                           else -> TvText.Title }
     Box(
         Modifier
             .fillMaxWidth()
@@ -1177,7 +1513,7 @@ private fun ChannelRow(
             .clip(Radius.Md)
             .background(bg)
             .border(1.5.dp, border, Radius.Md)
-            .focusable(interactionSource = interaction)
+            .tvFocusRing(focused, 12.dp)
             .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
             .clickable(indication = null, interactionSource = interaction) { onClick() }
             .padding(horizontal = 12.dp),
@@ -1186,16 +1522,16 @@ private fun ChannelRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 channel.number.ifBlank { "—" },
-                color = if (playing) AppColors.Brand else TvText.Muted,
+                color = if (playing && !focused) AppColors.Brand else TvText.Muted,
                 fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.width(26.dp)
             )
             Text(
                 channel.name,
-                color = if (playing) AppColors.Brand else TvText.Title,
+                color = nameColor,
                 fontSize = 13.5.sp,
-                fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (playing || focused) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.weight(1f)
             )
             if (playing) PlayingBar()
@@ -1204,9 +1540,10 @@ private fun ChannelRow(
 }
 
 /**
- * 直播功能面板按钮 —— 完全复制点播 TvPlayerActivity.TvChip 的规格：
- * 高 30dp / 圆角 15dp / 11sp SemiBold / 焦点态 Brand 底 + OnBrand 字 + FocusRing 描边 + scale 1.06。
- * 保证直播与点播功能栏视觉一致。
+ * 直播功能面板按钮 —— 与点播播放器的 TvChip（TvPlayerActivity）同一套规格：
+ * 圆角 Radius.Md、焦点态白底黑字、常态白 12% 底、tvFocusRing 白框、
+ * bodyLarge 字号、内边距 18dp × 9dp、不放大。只留文案不带图标，
+ * 保证全屏直播控制栏与点播功能栏视觉完全一致。
  */
 @Composable
 private fun LiveTvChip(
@@ -1214,30 +1551,33 @@ private fun LiveTvChip(
     onClick: () -> Unit,
     requester: FocusRequester? = null
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Row(
+    var focused by remember { mutableStateOf(false) }
+    Box(
         Modifier
-            .height(30.dp)
-            .scale(if (focused) 1.06f else 1f)
-            .clip(RoundedCornerShape(15.dp))
-            .background(if (focused) AppColors.Brand else AppColors.SurfaceHi)
-            .border(
-                if (focused) 2.dp else 1.dp,
-                if (focused) AppColors.FocusRing else AppColors.Hairline,
-                RoundedCornerShape(15.dp)
-            )
-            .focusable(interactionSource = interaction)
+            .clip(Radius.Md)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.12f))
+            .tvFocusRing(focused)
             .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-            .clickable(indication = null, interactionSource = interaction) { onClick() }
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                // 只认首帧按下：长按产生的重复事件不重复换台 / 重复开合
+                val native = ev.nativeKeyEvent
+                val isCenter = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+                if (ev.type == KeyEventType.KeyDown && isCenter && native.repeatCount == 0) {
+                    onClick(); true
+                } else false
+            }
+            .padding(horizontal = 18.dp, vertical = 9.dp)
     ) {
         Text(
             label,
-            color = if (focused) AppColors.OnBrand else AppColors.TextPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            color = if (focused) Color.Black else Color.White.copy(alpha = 0.88f),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1282,9 +1622,19 @@ private fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(icon, fontSize = 64.sp)
-        Spacer(Modifier.height(16.dp))
-        Text(title, color = TvText.Title, fontSize = 22.sp, fontWeight = FontWeight(700))
+        // 图标装进圆角方块：emoji 直接漂在底上会显得散，收进容器后与按钮同一套语言
+        Box(
+            Modifier
+                .size(96.dp)
+                .clip(Radius.Lg)
+                .background(AppColors.Surface.copy(alpha = 0.45f))
+                .border(1.dp, AppColors.Hairline, Radius.Lg),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(icon, fontSize = 40.sp)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(title, color = TvText.Title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(desc, color = TvText.Meta, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(28.dp))
@@ -1294,13 +1644,18 @@ private fun EmptyState(
             Modifier
                 .clip(Radius.Md)
                 .background(if (focused) AppColors.Brand else AppColors.SurfaceHi)
-                .border(1.dp, if (focused) AppColors.FocusRing else AppColors.Hairline, Radius.Md)
-                .focusable(interactionSource = interaction)
+                .border(1.dp, if (focused) Color.Transparent else AppColors.Hairline, Radius.Md)
+                .tvFocusRing(focused, 12.dp)
                 .focusRequester(req)
                 .clickable(indication = null, interactionSource = interaction) { onAction() }
                 .padding(horizontal = 28.dp, vertical = 13.dp)
         ) {
-            Text(actionText, color = if (focused) AppColors.OnBrand else TvText.Title, fontSize = 15.sp, fontWeight = FontWeight(600))
+            Text(
+                actionText,
+                color = if (focused) AppColors.OnBrand else TvText.Title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

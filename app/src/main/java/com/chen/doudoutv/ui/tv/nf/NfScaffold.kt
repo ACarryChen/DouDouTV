@@ -1,7 +1,13 @@
 package com.chen.doudoutv.ui.tv.nf
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -181,6 +187,15 @@ class NfChromeState {
     val scopeFocus = FocusRequester()
 
     private val firstTabFocus = FocusRequester()
+    /**
+     * 直播 tab 自己的落点。
+     *
+     * 以前直播与首页共用 [firstTabFocus]：一个 FocusRequester 同时挂在两颗 tab 上，
+     * requestFocus 只会落到组合树里先挂上的那一颗（首页），于是「点直播切页」时
+     * 焦点被交给首页那颗 tab，焦点框停在首页（用户看到的就是「进了直播，框还在首页」）。
+     * 直播 tab 拆出独立锚点后，tabOf / goTab / 页面 ↑ 交棒三处才对得上同一颗 tab。
+     */
+    private val liveTabFocus = FocusRequester()
     private val browseTabFocus = FocusRequester()
     private val mineTabFocus = FocusRequester()
     private val searchTabFocus = FocusRequester()
@@ -192,7 +207,7 @@ class NfChromeState {
      * 每页只多这一层，到顶不再往上逃逸（规范 A 层级表）。
      */
     fun tabOf(tab: NfTab): FocusRequester = when (tab) {
-        NfTab.Live -> firstTabFocus
+        NfTab.Live -> liveTabFocus
         NfTab.Home -> firstTabFocus
         NfTab.Browse -> browseTabFocus
         NfTab.Mine -> mineTabFocus
@@ -484,14 +499,21 @@ fun NfScaffold(
         // 滑动是「一层擦掉一层」；底色画在外面时新页自己透明，
         // 新页的海报压着旧页的海报糊成一片，看上去就是转场卡顿。
         Box(Modifier.fillMaxSize().themeBackdrop()) {
-            if (navInFlow) {
-                Column(Modifier.fillMaxSize()) {
-                    // 顶栏常驻在转场之外，这里只给它让出高度；2dp 是它和内容之间那条窄缝
-                    Spacer(Modifier.height(shell.navHeight + 2.dp))
-                    Box(Modifier.fillMaxWidth().weight(1f)) { content() }
-                }
-            } else {
-                Box(Modifier.fillMaxSize()) { content() }
+            // 结构必须恒定：不能按 navInFlow 在「Column 让位 / Box 直挂」两种结构间切换。
+            // 结构一变，content() 就被搬到另一个组合位置、整棵子树销毁重建 ——
+            // 直播页的 PlayerView 与播放器 Surface 会跟着重建，大小屏切换时黑屏并重载画面。
+            // 这里统一用 Column，靠「让位高度」实现流内/悬浮两种装配：
+            //   流内（分类/我的/搜索/设置/直播小窗）→ 让出 navHeight + 2dp
+            //   悬浮（首页）→ 0dp，内容铺满
+            // 直播全屏时 navVisible=false，让位高度动画收到 0，顶栏收起、画面铺满。
+            Column(Modifier.fillMaxSize()) {
+                val navSpace by animateDpAsState(
+                    targetValue = if (navInFlow && navVisible) shell.navHeight + 2.dp else 0.dp,
+                    animationSpec = tween(200),
+                    label = "nav_space"
+                )
+                Spacer(Modifier.height(navSpace))
+                Box(Modifier.fillMaxWidth().weight(1f)) { content() }
             }
         }
         return
@@ -539,7 +561,18 @@ fun NfScaffold(
                 // 流内装配时导航条下面只留一条窄缝：它自己只有 top padding，
                 // 紧贴着排就会和第一行内容（搜索页的输入框）糊成一块；
                 // 12dp 时和分类条、网格上边距叠起来纵向太空，收到 4dp
-                navBar(Modifier.padding(bottom = 4.dp), false)
+                //
+                // 这里必须用「同一个结构 + 高度动画」来收起导航条，不能靠外面切换
+                // navInFlow 分支来隐藏：分支一变，content() 就从 Column 里搬到 Box 直挂，
+                // 整棵内容子树会被销毁重建 —— 直播页的 PlayerView / 播放器 Surface
+                // 跟着重建，表现为大小屏切换时黑屏并重新加载画面。
+                AnimatedVisibility(
+                    visible = navVisible,
+                    enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
+                    exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top)
+                ) {
+                    navBar(Modifier.padding(bottom = 4.dp), false)
+                }
                 Box(Modifier.fillMaxWidth().weight(1f)) { content() }
             }
         } else {
