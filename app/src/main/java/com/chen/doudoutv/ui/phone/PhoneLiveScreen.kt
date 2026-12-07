@@ -393,6 +393,8 @@ private fun PhoneLiveFullscreenDialog(
                     (android.view.LayoutInflater.from(ctx)
                         .inflate(R.layout.view_doudou_player, null) as PlayerView).apply {
                         this.player = exoPlayer
+                        // 与小窗口保持一致：显式设置 resizeMode，避免布局文件缺省时行为不一致
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         useController = true
                         controllerShowTimeoutMs = 6_000
                         controllerAutoShow = true
@@ -432,8 +434,9 @@ private fun PhoneLiveFullscreenDialog(
                         }
                     }
                 },
+                // 每次都重新设置 player，确保从小窗口切换到全屏时 surface 正确绑定
                 update = { pv ->
-                    if (pv.player !== exoPlayer) pv.player = exoPlayer
+                    pv.player = exoPlayer
                     pv.findViewById<TextView>(R.id.doudou_title)?.text =
                         if (sourceName.isNotBlank()) "$currentChannelName · $sourceName" else currentChannelName
                     pv.findViewById<TextView>(androidx.media3.ui.R.id.exo_position)?.text = elapsedText
@@ -649,7 +652,10 @@ private fun PhoneLiveContent(
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
                 },
-                update = { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
+                // 每次都重新设置 player，确保 surface 正确绑定：
+                // 全屏 Dialog 打开时全屏 PlayerView 夺走同一 exoPlayer 的 surface；
+                // 全屏关闭后内嵌 PlayerView 必须重新绑定 player 才能恢复画面渲染
+                update = { pv -> pv.player = exoPlayer }
             )
 
             // 底部控制条

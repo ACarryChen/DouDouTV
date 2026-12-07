@@ -596,7 +596,8 @@ private fun LiveMainSurface(
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
                 },
-                update = { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
+                // 每次都重新设置 player，确保 surface 始终正确绑定（与手机端同口径）
+                update = { pv -> pv.player = exoPlayer }
             )
 
             // ---------- 小窗态：画面左上角 LIVE 标识 + 频道名 ----------

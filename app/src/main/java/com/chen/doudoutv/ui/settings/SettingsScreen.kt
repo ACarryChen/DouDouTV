@@ -1053,12 +1053,24 @@ private fun AboutPage() {
         }
 
         AboutBlock("个人开发声明") {
-            Text("本应用为个人业余项目，按「现状」提供，不作任何明示或暗示的担保，不保证持续更新与所有设备上的兼容性。")
+            Text("本应用为作者个人学习与交流用途开发，按「现状」提供，不作任何明示或暗示的担保，不保证持续更新与所有设备上的兼容性。")
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary)) {
+                        append("禁止任何单位或个人将本应用或其任何部分用于商业目的")
+                    }
+                    append("，包括但不限于售卖、转售、打包分发后收费、嵌入收费广告、或以其他任何形式直接或间接盈利。可自由下载、安装、运行并在合理范围内与他人分享，但不得作为付费商品或服务的一部分对外发布，不得借助本应用的名气或源代码为自己的付费产品引流。违反以上约定，作者保留追究相关法律责任的权利。")
+                }
+            )
             Text("媒体库、观看进度与收藏均存储在本机，卸载应用即清除，请自行备份重要数据。")
         }
 
         AboutBlock("内容版权") {
             Text("本应用不内置、不存储、也不提供任何影视资源，仅用于播放你自有或已获授权的内容；相关版权与合法性由内容来源及使用者负责。")
+        }
+
+        AboutBlock("官方门户") {
+            Text("carrychen.eu.cc")
         }
 
         Spacer(Modifier.height(14.dp))

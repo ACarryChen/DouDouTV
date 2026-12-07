@@ -2723,7 +2723,8 @@ private fun TvEpisodeCard(
         while (true) {
             // 内容是双份（Text + Text），滚到 maxValue/2 刚好是第一份滚完、
             // 第二份完整出现在视口，此时 scrollTo(0) 瞬移用户看不到跳
-            labelScroll.animateScrollTo(labelScroll.maxValue / 2, animationSpec = tween(3600))
+            // 6500ms + LinearEasing：匀速平缓滚动，确保长文字也能完整阅读
+            labelScroll.animateScrollTo(labelScroll.maxValue / 2, animationSpec = tween(6500, easing = LinearEasing))
             labelScroll.scrollTo(0) // 瞬移，无动画
         }
     }

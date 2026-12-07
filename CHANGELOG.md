@@ -3,6 +3,18 @@
 版本号遵循 `主.次.修`；每次对外发版的改动记在这里，内部提交信息不记。
 发版步骤见 [README.md](README.md) 的「发版纪律」。
 
+## 1.0.6
+
+### 界面与交互
+
+- **TV 详情剧集按钮滚动优化**：横向 marquee 从 3600ms + FastOutSlowIn 调整为 6500ms + LinearEasing，长文字匀速平缓滚动，确保完整阅读。
+- **手机端直播小窗口黑屏修复**：全屏 Dialog 打开时 PlayerView 夺走 ExoPlayer surface，关闭后小窗口 surface 未重绑导致画面黑屏。修复为每次组合更新都重新 setPlayer()，surface 稳定恢复。
+- **TV 直播页同步修复**：PlayerView surface 绑定策略与手机端统一，消除潜在黑屏风险。
+
+### 关于页
+
+- 版本号升级为 1.0.6，关于页「个人开发声明」补充禁止售卖/盈利的商用禁止条款，并新增官方门户 carrychen.eu.cc。
+
 ## 1.0.5
 
 ### 播放与来源
