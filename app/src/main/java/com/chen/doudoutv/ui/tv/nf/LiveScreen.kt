@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateRectAsState
@@ -106,6 +107,7 @@ import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Edge
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.TvText
+import com.chen.doudoutv.ui.components.ShimmerBox
 import com.chen.doudoutv.ui.tv.tvClaimFocusOnEnter
 import com.chen.doudoutv.ui.tv.tvFocusRing
 import com.chen.doudoutv.ui.tv.tvMoveFocus
@@ -348,9 +350,9 @@ fun LiveScreen(
             Box(Modifier.fillMaxSize())
 
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator(color = AppColors.Brand)
-                }
+                // 首屏骨架屏：模拟小窗布局（左播放器 + 右频道面板），
+                // 与 NfBrowseScreen 的 ShimmerCard 风格统一，避免全屏转圈
+                loading -> LiveSkeleton(modifier = Modifier.fillMaxSize())
                 error != null || live == null || groups.isEmpty() -> {
                     EmptyState(
                         icon = "📺",
@@ -546,12 +548,17 @@ private fun LiveMainSurface(
 
     val targetRect: Rect = if (fullscreen) Rect(fullPxLeft, fullPxTop, fullPxRight, fullPxBottom)
                             else Rect(smallPxLeft, smallPxTop, smallPxRight, smallPxBottom)
-    val animRect by animateRectAsState(targetValue = targetRect, label = "player_rect")
-    // 圆角做「同一个 clip 节点里改半径」，而不是 0 圆角 / Radius.Lg 两种形状来回切：
-    // 切换 clip 形状会让 Compose 重建渲染层，SurfaceView 的画布层跟着换，切换瞬间容易黑一帧
+    // animateRectAsState 直接插值 pixel 值，graphicsLayer 直接用无需 density 转换
+    // tween + LinearOutSlowInEasing：匀速缓出，GPU 可预调度
+    val animRect by animateRectAsState(
+        targetValue = targetRect,
+        animationSpec = tween(260, easing = LinearOutSlowInEasing),
+        label = "player_rect"
+    )
+    // 圆角与 Rect 动画同 tween(260)，保证形状变化和矩形缩放完全同步
     val playerCorner by animateDpAsState(
         targetValue = if (fullscreen) 0.dp else 20.dp,
-        animationSpec = tween(220),
+        animationSpec = tween(260, easing = LinearOutSlowInEasing),
         label = "player_corner"
     )
 
@@ -562,28 +569,34 @@ private fun LiveMainSurface(
     Box(Modifier.fillMaxSize()) {
 
         // ========== 播放器共享容器 ==========
-        val px = with(density) { animRect.left.toDp() }
-        val py = with(density) { animRect.top.toDp() }
-        val pw = with(density) { (animRect.right - animRect.left).toDp() }
-        val ph = with(density) { (animRect.bottom - animRect.top).toDp() }
-
+        // 核心优化：PlayerView 永远 fillMaxSize（全屏），surface 固定为全屏 buffer。
+        // 所有大小/位置/圆角变化由 graphicsLayer 的 GPU matrix 变换完成，
+        // 完全不触发 SurfaceView surface 重建、MediaCodec 重启、Canvas saveLayer。
+        // TV 低性能盒子（Amlogic S905x / RK3568 等）surface 重建需 30-80ms，
+        // 是卡顿的根因；graphicsLayer 变换由 SurfaceFlinger 在 GPU 端纯 matrix 运算，<1ms。
         Box(
             Modifier
-                .padding(start = px, top = py)
-                .width(pw)
-                .height(ph)
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = animRect.left
+                    translationY = animRect.top
+                    // 直接用 right-left / bottom-top 替代 width()/height()，
+                    // 避免在 GraphicsLayerScope 内 width/height 名字被解析到 Modifier 扩展
+                    val w = animRect.right - animRect.left
+                    val h = animRect.bottom - animRect.top
+                    val sx = w / fullPxRight.toFloat()
+                    val sy = h / fullPxBottom.toFloat()
+                    val s = minOf(sx, sy)
+                    scaleX = s; scaleY = s
+                    clip = true
+                    shape = RoundedCornerShape(playerCorner)
+                }
+                .then(
+                    if (!fullscreen) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), Radius.Lg)
+                    else Modifier
+                )
+                .background(Color.Black)
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    // 大容器统一 Radius.Lg（20dp），与右侧节目栏圆角一致；全屏铺满时直角
-                    .clip(RoundedCornerShape(playerCorner))
-                    .background(Color.Black)
-                    .then(
-                        if (!fullscreen) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), Radius.Lg)
-                        else Modifier
-                    )
-            ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -592,12 +605,11 @@ private fun LiveMainSurface(
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        // 关闭 media3 自带 spinner：加载图标只由页面 overlay 唯一提供，避免双重转圈
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     }
                 },
-                // 每次都重新设置 player，确保 surface 始终正确绑定（与手机端同口径）
-                update = { pv -> pv.player = exoPlayer }
+                // TV 端只有这一个 PlayerView，没有第二个抢 surface，player 引用不变时无需重绑
+                update = { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
             )
 
             // ---------- 小窗态：画面左上角 LIVE 标识 + 频道名 ----------
@@ -819,7 +831,6 @@ private fun LiveMainSurface(
                 LiveErrorOverlay(
                     message = playError ?: "可切换其他频道或检查直播源"
                 )
-            }
             }
 
             // ---------- 小窗态：右下角播放 / 全屏控制 ----------
@@ -1103,6 +1114,85 @@ private fun LiveErrorOverlay(message: String) {
 }
 
 /**
+ * 直播页首屏骨架屏：模拟小窗布局（左播放器 + 右频道面板）。
+ * 与 NfBrowseScreen 的 ShimmerCard 风格统一——ShimmerBox 带 shimmer 光扫。
+ */
+@Composable
+private fun LiveSkeleton(modifier: Modifier = Modifier) {
+    Box(modifier) {
+        val density = LocalDensity.current
+        val screenW = with(density) { LocalConfiguration.current.screenWidthDp.dp }
+        val playerW = screenW * 0.56f
+        val panelW = screenW - playerW - 28.dp
+        val top = 68.dp
+        val paddingX = 28.dp
+        val panelTop = top
+        val panelBottom = 24.dp
+
+        // 左：播放器矩形
+        val playerH = with(density) { (playerW.value * 9f / 16f).toDp() }
+        ShimmerBox(
+            modifier = Modifier
+                .padding(start = paddingX, top = top)
+                .width(playerW)
+                .height(playerH),
+            shape = Radius.Lg
+        )
+
+        // 右：频道面板骨架
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = paddingX, top = panelTop, bottom = panelBottom)
+                .width(panelW)
+                .fillMaxHeight()
+                .clip(Radius.Lg)
+                .background(AppColors.Surface.copy(alpha = 0.40f))
+                .border(1.dp, AppColors.Hairline.copy(alpha = 0.14f), Radius.Lg)
+        ) {
+            Column(Modifier.fillMaxSize().padding(top = 18.dp)) {
+                // 源选择器占位
+                ShimmerBox(
+                    Modifier
+                        .padding(horizontal = 24.dp, vertical = 4.dp)
+                        .fillMaxWidth()
+                        .height(36.dp),
+                    shape = Radius.Md
+                )
+                // 分类 tab 横条
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, start = 24.dp, end = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    repeat(5) {
+                        ShimmerBox(
+                            Modifier.height(24.dp),
+                            shape = Radius.Md
+                        )
+                    }
+                }
+                // 频道列表
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(top = 8.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    repeat(8) {
+                        ShimmerBox(
+                            Modifier.fillMaxWidth().height(22.dp),
+                            shape = Radius.Sm
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 共用频道面板。
  * drawerMode=true  → 全屏浮层：SurfaceHi + 圆角 + 细描边
  * drawerMode=false → 小窗常驻：跟页面 Surface 融合
@@ -1144,8 +1234,9 @@ private fun ChannelPanel(
         Column(
             Modifier.fillMaxSize().padding(top = 18.dp)
         ) {
-            // 第一行：直播源选择框 —— 框内直播源名 + 后标分类数量，点击打开源选择器；
-            // 原独立「源：xxx」入口已并入此框
+            // 第一行：直播源选择框 —— 全屏浮层（drawerMode=true）不需要显示，
+            // 那一层已经在左侧作为独立入口存在，避免重复 + 焦点多一环
+            if (!drawerMode) {
             Row(
                 Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1206,6 +1297,7 @@ private fun ChannelPanel(
                     }
                 }
             }
+            } // !drawerMode 关闭第一行源选择器
 
             val tabState = rememberLazyListState()
             LazyRow(
@@ -1295,7 +1387,7 @@ private fun ChannelPanel(
                     .weight(1f)
                     // 底缘渐隐：列表在底部被切断时提示「还有更多频道」
                     .fadeEdge(horizontal = false, length = 32.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp, start = 12.dp, end = 12.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp, start = 24.dp, end = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (currentGroup != null) {
