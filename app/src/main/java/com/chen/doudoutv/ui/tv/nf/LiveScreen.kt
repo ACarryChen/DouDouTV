@@ -581,19 +581,19 @@ private fun LiveMainSurface(
                 .graphicsLayer {
                     // 左上角为 pivot（TransformOrigin 以左上角为 (0,0)）：
                     // translation 直接把视觉左上角送到 animRect.left/top，
-                    // scale 以左上角为锚点，右下角自然停在 animRect.right/bottom。
-                    // 默认 TransformOrigin.Center 会让 translate 偏移量乘以 (1-s)/2 的全屏尺度，
-                    // 在手机强制 TV 模式下偏差可达 900+ px，播放器就跑出频道栏了。
+                    // scaleX/scaleY 精确缩放到 animRect 的宽高，不做 minOf 等比！
+                    // animRect 本身就是 target 矩形，直接对应到像素尺寸：
+                    //   visual_width  = fullW * scaleX = fullW * (animW / fullW) = animW
+                    //   visual_height = fullH * scaleY = fullH * (animH / fullH) = animH
+                    // 用 minOf 会在手机竖屏 TV 模式（screen 9:16 vs player 16:9）
+                    // 下让宽度被高度比锁死，播放器变成 221dp 宽的细长条。
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = animRect.left
                     translationY = animRect.top
-                    val w = animRect.right - animRect.left
-                    val h = animRect.bottom - animRect.top
-                    val sx = w / fullPxRight.toFloat()
-                    val sy = h / fullPxBottom.toFloat()
-                    // 非等比用 minOf 避免画面变形：即使非 16:9 屏幕也只等比缩放
-                    val s = minOf(sx, sy)
-                    scaleX = s; scaleY = s
+                    val animW = animRect.right - animRect.left
+                    val animH = animRect.bottom - animRect.top
+                    scaleX = animW / fullPxRight.toFloat()
+                    scaleY = animH / fullPxBottom.toFloat()
                     clip = true
                     shape = RoundedCornerShape(playerCorner)
                 }
