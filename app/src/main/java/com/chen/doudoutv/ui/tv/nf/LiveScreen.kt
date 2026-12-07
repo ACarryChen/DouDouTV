@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -578,14 +579,19 @@ private fun LiveMainSurface(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    // 左上角为 pivot（TransformOrigin 以左上角为 (0,0)）：
+                    // translation 直接把视觉左上角送到 animRect.left/top，
+                    // scale 以左上角为锚点，右下角自然停在 animRect.right/bottom。
+                    // 默认 TransformOrigin.Center 会让 translate 偏移量乘以 (1-s)/2 的全屏尺度，
+                    // 在手机强制 TV 模式下偏差可达 900+ px，播放器就跑出频道栏了。
+                    transformOrigin = TransformOrigin(0f, 0f)
                     translationX = animRect.left
                     translationY = animRect.top
-                    // 直接用 right-left / bottom-top 替代 width()/height()，
-                    // 避免在 GraphicsLayerScope 内 width/height 名字被解析到 Modifier 扩展
                     val w = animRect.right - animRect.left
                     val h = animRect.bottom - animRect.top
                     val sx = w / fullPxRight.toFloat()
                     val sy = h / fullPxBottom.toFloat()
+                    // 非等比用 minOf 避免画面变形：即使非 16:9 屏幕也只等比缩放
                     val s = minOf(sx, sy)
                     scaleX = s; scaleY = s
                     clip = true
