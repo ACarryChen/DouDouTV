@@ -35,3 +35,11 @@ keystore.properties
 /temp_db.db-wal
 *.db-wal
 *.db-shm
+
+# 本地设计预览 / 草图 / 临时文档 / AI 工具垃圾
+/.impeccable/
+/.screenshots/
+/live-*-preview.html
+/live-source-entry-design/
+/vibe_images/
+/docs/
