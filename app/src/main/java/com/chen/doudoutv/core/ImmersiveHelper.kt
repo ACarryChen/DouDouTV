@@ -62,7 +62,10 @@ object ImmersiveHelper {
     }
 
     fun exitImmersive(activity: ComponentActivity) {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        // 恢复 enterImmersive 之前保存的方向，而不是硬编码 UNSPECIFIED。
+        // 这样 MainActivity 级别的方向策略（尊重系统方向锁定）能正确还原，
+        // 而不是无条件改成 UNSPECIFIED 丢失了原始配置。
+        activity.requestedOrientation = originalOrientation
 
         activity.window.apply {
             WindowCompat.setDecorFitsSystemWindows(this, true)

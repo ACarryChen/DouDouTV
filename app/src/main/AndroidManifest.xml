@@ -38,7 +38,6 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="fullSensor"
             android:theme="@style/Theme.DouDouTv" />
 
         <!--

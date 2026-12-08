@@ -57,6 +57,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -531,24 +535,38 @@ private fun LiveMainSurface(
     // 小屏电视上左栏比例恒定，画面不会被右侧过宽挤到变形；contentW 异常为 0 时兜底非负
     val playerW = (avail * 0.70f).coerceAtLeast(0.dp)
     val panelW = (avail * 0.30f).coerceAtLeast(0.dp)
-    val playerH = playerW * (9f / 16f)
     // 节目栏底部留白：栏体不再顶到屏幕最下沿，与播放器下方的信息区形成共同的呼吸基线。
     // 用填充 + 内边距而不是手算高度：无外壳回退路径下没有 nav 让位，手算会平白少一截
     val panelBottom = 40.dp
+    // 右侧栏总高度 = screenH - top - panelBottom（动态，随屏幕变化）
+    // 左侧 player + 描述区的总高度必须对齐这个值，消除底部大片空白
+    val panelTotalH = screenH - top - panelBottom
 
-    // 全屏动画矩形（必须用 pixel，animateRectAsState 驱动）
+    // ---------- 动画矩形（pixel） ----------
     val fullPxLeft = 0f
     val fullPxTop = 0f
     val fullPxRight = with(density) { screenW.toPx() }
     val fullPxBottom = with(density) { screenH.toPx() }
 
-    val smallPxLeft = with(density) { paddingX.toPx() }
-    val smallPxTop = with(density) { top.toPx() }
-    val smallPxRight = with(density) { (paddingX + playerW).toPx() }
-    val smallPxBottom = with(density) { (top + playerH).toPx() }
+    // 小窗 player 的像素矩形：初始兜底用 16:9 固定值，
+    // 后续由 Column+weight 布局里的 player Box 通过 onGloballyPositioned 动态更新。
+    // 首次渲染时可能短暂用兜底值，下一帧就会被真实测量值覆盖。
+    val minPlayerH = playerW * (9f / 16f)
+    val fallbackSmallRect = Rect(
+        with(density) { paddingX.toPx() },
+        with(density) { top.toPx() },
+        with(density) { (paddingX + playerW).toPx() },
+        with(density) { (top + minPlayerH).toPx() }
+    )
+    // 小窗测量 state：由左侧 Column 里的 player Box onGloballyPositioned 更新
+    var measuredSmallRect by remember { mutableStateOf<Rect?>(null) }
+    // 只有非全屏时才读测量值，全屏时始终走全屏 Rect
+    val targetRect: Rect = if (fullscreen) {
+        Rect(fullPxLeft, fullPxTop, fullPxRight, fullPxBottom)
+    } else {
+        measuredSmallRect ?: fallbackSmallRect
+    }
 
-    val targetRect: Rect = if (fullscreen) Rect(fullPxLeft, fullPxTop, fullPxRight, fullPxBottom)
-                            else Rect(smallPxLeft, smallPxTop, smallPxRight, smallPxBottom)
     // animateRectAsState 直接插值 pixel 值，graphicsLayer 直接用无需 density 转换
     // tween + LinearOutSlowInEasing：匀速缓出，GPU 可预调度
     val animRect by animateRectAsState(
@@ -879,51 +897,81 @@ private fun LiveMainSurface(
             }
         }
 
-        // ========== 小窗形态：播放器下方信息区 + 常驻侧栏 ==========
+        // ========== 小窗形态：左侧 Column(player+描述) + 右侧常驻侧栏 ==========
         if (!fullscreen) {
-            // 信息区三段式：节目名（Title）→ 播放状态（Body）→ 已直播时长（Meta）
+            // 左侧整体容器：总高度 = panelTotalH = screenH - top - panelBottom（与右侧栏一致）。
+            // player 占位 Box 用 weight(1f) 自动占满「剩余高度」（= panelTotalH - gap - 描述区高度），
+            // 保证 player 高度自适应、描述区紧随其后、底边对齐 panelBottom，消除底部大片空白。
             Box(
                 Modifier
-                    .padding(start = paddingX, top = top + playerH + 20.dp)
+                    .align(Alignment.TopStart)
+                    .padding(start = paddingX, top = top, bottom = panelBottom)
                     .width(playerW)
+                    .fillMaxHeight()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            currentCh?.name ?: "",
-                            color = TvText.Title,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                        if (currentGroupName.isNotBlank()) {
-                            Spacer(Modifier.width(10.dp))
-                            Box(
-                                Modifier
-                                    .clip(Radius.Sm)
-                                    .background(AppColors.Brand.copy(alpha = 0.16f))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(currentGroupName, color = AppColors.Brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.fillMaxSize()) {
+                    // player 占位 Box：weight(1f) 撑满剩余高度。
+                    // onGloballyPositioned 把这个 Box 的实际像素位置/大小反馈给 measuredSmallRect，
+                    // graphicsLayer 的 animRect target 据此精确插值，保证动画结束后画面正好落在这个 Box 上。
+                    // 不渲染 PlayerView——PlayerView 始终在主 player Box（fillMaxSize + graphicsLayer）里。
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .onGloballyPositioned { coordinates ->
+                                val offset = coordinates.positionInWindow()
+                                val size = coordinates.size
+                                measuredSmallRect = Rect(
+                                    offset.x.toFloat(),
+                                    offset.y.toFloat(),
+                                    (offset.x + size.width).toFloat(),
+                                    (offset.y + size.height).toFloat()
+                                )
+                            }
+                    )
+
+                    Spacer(Modifier.height(gap))
+
+                    // 信息区三段式：节目名（Title）→ 播放状态（Body）→ 已直播时长（Meta）。
+                    // 直接嵌在 Column 里（不再独立 padding 定位），由 Column 自动推到正确位置。
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                currentCh?.name ?: "",
+                                color = TvText.Title,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            if (currentGroupName.isNotBlank()) {
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    Modifier
+                                        .clip(Radius.Sm)
+                                        .background(AppColors.Brand.copy(alpha = 0.16f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(currentGroupName, color = AppColors.Brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (playing) {
-                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (playing) {
+                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
+                                Spacer(Modifier.width(6.dp))
+                                Text("直播中", color = TvText.Body, fontSize = 12.sp)
+                            } else {
+                                Text(
+                                    if (buffering) "缓冲中…" else "已暂停",
+                                    color = TvText.Body,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("已直播", color = TvText.Meta, fontSize = 12.sp)
                             Spacer(Modifier.width(6.dp))
-                            Text("直播中", color = TvText.Body, fontSize = 12.sp)
-                        } else {
-                            Text(
-                                if (buffering) "缓冲中…" else "已暂停",
-                                color = TvText.Body,
-                                fontSize = 12.sp
-                            )
+                            Text(elapsedText, color = TvText.Meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text("已直播", color = TvText.Meta, fontSize = 12.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(elapsedText, color = TvText.Meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
