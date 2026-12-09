@@ -92,8 +92,8 @@ input:focus, select:focus { outline: none; border-color: #4F8CFF; }
       <div class="field">
         <label>来源类型</label>
         <div class="seg" id="seg">
-          <button type="button" data-kind="EMBY">Emby 服务器</button>
           <button type="button" data-kind="TVBOX">TVBox 接口</button>
+          <button type="button" data-kind="EMBY">Emby 服务器</button>
           <button type="button" data-kind="LIVE">直播源</button>
         </div>
       </div>

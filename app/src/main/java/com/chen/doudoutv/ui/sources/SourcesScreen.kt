@@ -93,7 +93,8 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
     val lives = remember(sources) { sources.filter { it.kind == SourceKind.LIVE } }
 
     // 直播页空态「前往来源页录入」的跨页一次性意图：拉起添加弹窗并预选「直播源」
-    var addKind by remember { mutableStateOf(SourceKind.EMBY) }
+    // 默认选 TVBox —— 它不需要服务器地址/登录，对新用户最友好；Emby 需要额外服务端
+    var addKind by remember { mutableStateOf(SourceKind.TVBOX) }
     val autoAdd by vm.autoAddSource.collectAsStateWithLifecycle()
     LaunchedEffect(autoAdd) {
         if (autoAdd) {
@@ -102,9 +103,9 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
             vm.consumeAutoAddSource()
         }
     }
-    // 弹窗收起后回落默认类型，之后手动「添加来源」仍从 Emby 起
+    // 弹窗收起后回落默认类型，之后手动「添加来源」仍从 TVBox 起
     LaunchedEffect(showAdd) {
-        if (!showAdd) addKind = SourceKind.EMBY
+        if (!showAdd) addKind = SourceKind.TVBOX
     }
 
     Scaffold(
@@ -285,7 +286,10 @@ private fun GroupLabel(title: String, count: Int) {
     }
 }
 
-/** 状态圆点：停用=灰，Emby token 失效=橙，其余=绿 */
+/** 状态圆点：停用=灰，Emby token 失效=橙，其余=绿。
+ *  LIVE 源（m3u8/txt/json 频道列表）没有 token 字段，也没有 Emby 登录失效的概念，
+ *  不能走 source.token.isBlank() 判断 —— LIVE 源 token 默认就是空字符串，
+ *  会被误判成"登录失效"。只在 EMBY 分支里判断 token。 */
 private fun statusColor(source: SourceEntity): Color = when {
     !source.enabled -> AppColors.TextTertiary
     source.kind == SourceKind.EMBY && source.token.isBlank() -> AppColors.Warn
@@ -381,19 +385,33 @@ private fun SourceCard(
 
             // ───── 第二行：类型徽章 + 地址 ─────
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // 三端各一个语义色：Emby 品牌红 · TVBox 青蓝 · LIVE 鲜绿
+                val (kBg, kFg, kLabel) = when (source.kind) {
+                    SourceKind.EMBY -> Triple(
+                        AppColors.Brand.copy(alpha = 0.16f),
+                        AppColors.Brand,
+                        "EMBY"
+                    )
+                    SourceKind.TVBOX -> Triple(
+                        androidx.compose.ui.graphics.Color(0xFF06B6D4).copy(alpha = 0.18f),
+                        androidx.compose.ui.graphics.Color(0xFF22D3EE),
+                        "TVBOX"
+                    )
+                    SourceKind.LIVE -> Triple(
+                        AppColors.Ok.copy(alpha = 0.16f),
+                        AppColors.Ok,
+                        "LIVE"
+                    )
+                }
                 Box(
                     Modifier
-                        .background(
-                            if (source.kind == SourceKind.EMBY) AppColors.Brand.copy(alpha = 0.16f)
-                            else AppColors.SurfaceHi,
-                            Radius.Sm
-                        )
+                        .background(kBg, Radius.Sm)
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        if (source.kind == SourceKind.EMBY) "EMBY" else if (source.kind == SourceKind.TVBOX) "TVBOX" else "LIVE",
+                        kLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (source.kind == SourceKind.EMBY) AppColors.Brand else AppColors.TextSecondary,
+                        color = kFg,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -455,21 +473,30 @@ private fun SourceCard(
                         )
                         DropdownMenuItem(
                             text = {
+                                val isDisabled = busy || vm.scanning
+                                val label = when {
+                                    isDisabled -> "正在同步，请稍候"
+                                    source.kind == SourceKind.EMBY && source.token.isBlank() -> "重新登录"
+                                    else -> "立即同步"
+                                }
                                 Text(
-                                    if (source.kind == SourceKind.EMBY && source.token.isBlank()) "重新登录"
-                                    else "立即同步",
-                                    color = AppColors.TextPrimary
+                                    text = label,
+                                    color = if (isDisabled) AppColors.TextTertiary else AppColors.TextPrimary
                                 )
                             },
                             leadingIcon = {
                                 Icon(
-                                    if (source.kind == SourceKind.EMBY && source.token.isBlank()) Icons.Filled.Refresh else Icons.Filled.Sync,
+                                    if (busy || vm.scanning) Icons.Filled.Sync
+                                    else if (source.kind == SourceKind.EMBY && source.token.isBlank()) Icons.Filled.Refresh
+                                    else Icons.Filled.Sync,
                                     contentDescription = null,
-                                    tint = AppColors.TextSecondary,
+                                    tint = if (busy || vm.scanning) AppColors.TextTertiary else AppColors.TextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
-                            // 任何来源正在同步时都禁用：并发两个同步会同时打服务端
+                            // 任何来源正在同步时都禁用：并发两个同步会同时打服务端。
+                            // 禁用时文案也切成"正在同步，请稍候"，让用户一眼看懂为什么点不动 ——
+                            // 之前只是灰掉按钮但文案还是"立即同步"，用户会以为按钮坏了。
                             enabled = !busy && !vm.scanning,
                             onClick = {
                                 menuOpen = false
@@ -494,14 +521,35 @@ private fun SourceCard(
     }
 }
 
-/** 「128 部影片 · 12 分钟前同步」；数量未知时省略前半段 */
+/** 三端各自走自己的统计口径：
+ *  Emby：128 部影片 · 已登录 · admin · 3分钟前同步
+ *  TVBox：未同步 · 5天前（或"type=3 spider"）
+ *  LIVE：LIVE 源 · 12 频道 · 无需同步
+ *
+ *  LIVE 源没有 token/账号概念，也没有媒体条目同步的概念，
+ *  不能复用 Emby 那套 —— 原来会显示成「· 已登录 · 」后面空字符串（username 默认 ""），
+ *  等于卡片上挂了半个断裂的「已登录」字样。 */
 private fun buildStats(source: SourceEntity, count: Int?, lastSync: Long): String {
     val parts = mutableListOf<String>()
-    if (count != null && count > 0) parts += "$count 个条目"
-    if (source.kind == SourceKind.EMBY) {
-        parts += if (source.token.isBlank()) "登录失效" else "已登录 · ${source.username}"
+    when (source.kind) {
+        SourceKind.LIVE -> {
+            // LIVE 源走专门的文案：不显示数量（itemCount 统计的是 Emby/TVBox 的 MediaEntity，
+            // LIVE 源不写 MediaEntity 表），不显示登录态
+            parts += "LIVE 源"
+            // 不把"无需同步"硬塞进列表尾部 —— 让 TVBox / Emby 真正没同步时才走末位
+            parts += "实时频道"
+        }
+        SourceKind.EMBY -> {
+            if (count != null && count > 0) parts += "$count 部影片"
+            parts += if (source.token.isBlank()) "登录失效" else "已登录 · ${source.username.ifBlank { "—" }}"
+            parts += if (lastSync <= 0L) "未同步" else "${relativeTime(lastSync)}同步"
+        }
+        SourceKind.TVBOX -> {
+            if (count != null && count > 0) parts += "$count 部影片"
+            parts += "type=3 spider"
+            parts += if (lastSync <= 0L) "未同步" else "${relativeTime(lastSync)}同步"
+        }
     }
-    parts += if (lastSync <= 0L) "未同步" else "${relativeTime(lastSync)}同步"
     return parts.joinToString(" · ")
 }
 
@@ -544,7 +592,7 @@ private fun EmptySourceHint() {
 @Composable
 private fun SourceDialog(
     initial: SourceEntity?,
-    initialKind: SourceKind = SourceKind.EMBY,
+    initialKind: SourceKind = SourceKind.TVBOX,
     onDismiss: () -> Unit,
     onConfirm: (String, SourceKind, String, String, String) -> Unit
 ) {
@@ -571,7 +619,7 @@ private fun SourceDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
                 // 类型选择器
                 Text(
@@ -581,9 +629,9 @@ private fun SourceDialog(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilterChip(
-                        selected = kind == SourceKind.EMBY,
-                        onClick = { kind = SourceKind.EMBY },
-                        label = { Text("Emby 媒体服务器", fontSize = 13.sp) },
+                        selected = kind == SourceKind.TVBOX,
+                        onClick = { kind = SourceKind.TVBOX },
+                        label = { Text("TVBox 接口", fontSize = 13.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AppColors.Brand,
                             selectedLabelColor = Color.White,
@@ -592,9 +640,9 @@ private fun SourceDialog(
                         )
                     )
                     FilterChip(
-                        selected = kind == SourceKind.TVBOX,
-                        onClick = { kind = SourceKind.TVBOX },
-                        label = { Text("TVBox 接口", fontSize = 13.sp) },
+                        selected = kind == SourceKind.EMBY,
+                        onClick = { kind = SourceKind.EMBY },
+                        label = { Text("Emby", fontSize = 13.sp) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AppColors.Brand,
                             selectedLabelColor = Color.White,
@@ -615,7 +663,7 @@ private fun SourceDialog(
                     )
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
 
                 // 名称（两种类型都需要）
                 MobileFormField(
@@ -634,34 +682,24 @@ private fun SourceDialog(
                             placeholder = "https://emby.example.com",
                             onValueChange = { location = it },
                             keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Next,
-                            hint = "支持 HTTPS 反向代理；局域网可用 http://192.168.x.x:8920"
+                            imeAction = ImeAction.Next
                         )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(Modifier.weight(1f)) {
-                                MobileFormField(
-                                    label = "用户名",
-                                    value = username,
-                                    placeholder = "admin",
-                                    onValueChange = { username = it },
-                                    imeAction = ImeAction.Next
-                                )
-                            }
-                            Box(Modifier.weight(1f)) {
-                                MobileFormField(
-                                    label = "密码",
-                                    value = password,
-                                    placeholder = "••••••••",
-                                    isPassword = true,
-                                    onValueChange = { password = it },
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done
-                                )
-                            }
-                        }
+                        MobileFormField(
+                            label = "用户名",
+                            value = username,
+                            placeholder = "admin",
+                            onValueChange = { username = it },
+                            imeAction = ImeAction.Next
+                        )
+                        MobileFormField(
+                            label = "密码",
+                            value = password,
+                            placeholder = "••••••••",
+                            isPassword = true,
+                            onValueChange = { password = it },
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        )
                         Text(
                             "添加时会自动登录并保存会话，下次启动无需重新输入密码",
                             style = MaterialTheme.typography.labelSmall,
@@ -676,8 +714,7 @@ private fun SourceDialog(
                             placeholder = "https://example.com/tvbox.json",
                             onValueChange = { location = it },
                             keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                            hint = "填 TVBox 配置 JSON 地址，需包含 spider 与 type=3 的 spider 站点"
+                            imeAction = ImeAction.Done
                         )
                     }
 
@@ -688,8 +725,7 @@ private fun SourceDialog(
                             placeholder = "https://…/live.m3u8 或 .txt 或 .json",
                             onValueChange = { location = it },
                             keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                            hint = "支持 m3u8 单流与 txt / json 频道列表，保存后直播页立即可用"
+                            imeAction = ImeAction.Done
                         )
                     }
                 }

@@ -3,6 +3,8 @@ package com.chen.doudoutv.ui.settings
 import com.chen.doudoutv.BuildConfig
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -103,6 +105,9 @@ internal val APP_VERSION_LABEL = "DouDouTV ${BuildConfig.VERSION_NAME}"
 
 /** 根面板与关于页用的纯数字短版本号，同来源，不用手动改 */
 internal val APP_VERSION_SHORT: String = BuildConfig.VERSION_NAME
+
+/** 项目门户网站，About 页底部品牌链接跳这里 */
+private const val PORTAL_URL = "https://carrychen.eu.cc"
 
 /** 强制 TV 模式开关（测试用）。true 时覆盖系统判断 */
 fun Context.forceTvMode(): Boolean =
@@ -979,18 +984,21 @@ private fun ScrapeCacheRow(vm: LibraryViewModel, scope: kotlinx.coroutines.Corou
 
 @Composable
 private fun AboutPage() {
+    val ctx = LocalContext.current
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp, 12.dp, 16.dp, 32.dp + GlassBarClearance)
+            .padding(16.dp, 12.dp, 16.dp, 32.dp + GlassBarClearance),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             "关于",
             style = MaterialTheme.typography.titleLarge,
             color = AppColors.TextPrimary,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp)
+            // "关于"标题在左侧，和下面居中的内容区分开；用 align 拉回 start
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp).align(Alignment.Start)
         )
 
         Column(
@@ -1069,16 +1077,25 @@ private fun AboutPage() {
             Text("本应用不内置、不存储、也不提供任何影视资源，仅用于播放你自有或已获授权的内容；相关版权与合法性由内容来源及使用者负责。")
         }
 
-        AboutBlock("官方门户") {
-            Text("carrychen.eu.cc")
-        }
-
         Spacer(Modifier.height(14.dp))
         Text(
-            "DouDouTV · 我家有只喵子叫豆豆",
+            buildAnnotatedString {
+                // "DouDouTV" 用品牌色 + 半粗，和后面的灰色说明文字形成对比，
+                // 一眼能看出这是可点击的超链接（类似浏览器里"品牌名 · 版权声明"的模式）
+                withStyle(SpanStyle(color = AppColors.BrandSoft, fontWeight = FontWeight.SemiBold)) {
+                    append("DouDouTV")
+                }
+                append(" · 我家有只喵子叫豆豆")
+            },
             style = MaterialTheme.typography.labelSmall,
             color = AppColors.TextTertiary,
-            modifier = Modifier.padding(top = 8.dp).align(Alignment.CenterHorizontally)
+            modifier = Modifier
+                .padding(top = 8.dp)
+                .clickable {
+                    runCatching {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PORTAL_URL)))
+                    }
+                }
         )
     }
 }

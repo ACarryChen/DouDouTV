@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -67,18 +69,55 @@ fun TvPairPanel(vm: LibraryViewModel, onDismiss: () -> Unit) {
     val rootFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
     var address by remember { mutableStateOf<String?>(null) }
+    var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var qrError by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
 
+    // 阶段一：启动 server 并探测地址（IO 线程）。
+    // SourcePairServer.start() 绑定 ServerSocket 必须在主线程（它不阻塞），
+    // localIpAddress() 遍历 NetworkInterface 挪到 Dispatchers.IO 避免阻塞 UI。
+    // DisposableEffect 只挂 start/stop 的生命周期 —— stop 必须在 onDispose 同步调用，
+    // 如果把 start 也挪协程，面板关闭时 server 还没启动完，stop 就先被调用了。
+    val port = remember { mutableStateOf(0) }
     DisposableEffect(Unit) {
         val started = SourcePairServer.start(vm.pairHandler())
-        val ip = if (started) localIpAddress() else null
-        val token = SourcePairServer.token
-        if (ip != null && token.isNotBlank()) {
-            address = "http://$ip:${SourcePairServer.port}/?k=$token"
-        } else {
+        port.value = SourcePairServer.port
+        if (!started) {
             failed = true
         }
         onDispose { SourcePairServer.stop() }
+    }
+
+    // 阶段二：IP 探测 + 二维码生成（全在后台）。
+    // localIpAddress() 是同步阻塞的 NetworkInterface 遍历；
+    // qrBitmap() 是 512×512 的双层 setPixel 循环，在弱盒子上主线程跑会卡 200~300ms，
+    // 用户看到的就是面板打开时白屏然后突然出现二维码。全挪 Dispatchers.Default。
+    LaunchedEffect(port.value, failed) {
+        if (failed || port.value <= 0) return@LaunchedEffect
+        val result = runCatching {
+            withContext(Dispatchers.Default) {
+                val ip = localIpAddress()
+                val token = SourcePairServer.token
+                if (ip != null && token.isNotBlank()) {
+                    val url = "http://$ip:${port.value}/?k=$token"
+                    val (bmp, err) = qrBitmap(url)
+                    Triple(url, bmp, err)
+                } else {
+                    Triple<String, android.graphics.Bitmap?, String?>(
+                        "http://未知IP:${port.value}/?k=$token",
+                        null,
+                        "未找到可用的局域网地址"
+                    )
+                }
+            }
+        }
+        result.onSuccess { (url, bmp, err) ->
+            address = url
+            qrBitmap = bmp
+            qrError = err
+        }.onFailure {
+            qrError = "初始化失败：${it.message}"
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -112,10 +151,6 @@ fun TvPairPanel(vm: LibraryViewModel, onDismiss: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(28.dp)
             ) {
-                val url = address
-                val qrResult = remember(url) { url?.let { qrBitmap(it) } }
-                val qr = qrResult?.first
-                val qrError = qrResult?.second
                 Box(
                     Modifier
                         .size(232.dp)
@@ -123,9 +158,9 @@ fun TvPairPanel(vm: LibraryViewModel, onDismiss: () -> Unit) {
                         .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (qr != null) {
+                    if (qrBitmap != null) {
                         Image(
-                            bitmap = qr.asImageBitmap(),
+                            bitmap = qrBitmap!!.asImageBitmap(),
                             contentDescription = "手机扫码维护地址二维码",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Fit,
@@ -136,7 +171,8 @@ fun TvPairPanel(vm: LibraryViewModel, onDismiss: () -> Unit) {
                             text = when {
                                 failed -> "起不了服务\n端口被占用"
                                 qrError != null -> "生成失败\n$qrError"
-                                else -> "正在生成…"
+                                address != null -> "正在生成…"
+                                else -> "正在初始化…"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = AppColors.SurfaceHi,
@@ -157,7 +193,7 @@ fun TvPairPanel(vm: LibraryViewModel, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = TvText.Body
                     )
-                    url?.let {
+                    address?.let {
                         Text(
                             text = it,
                             style = MaterialTheme.typography.labelMedium,

@@ -156,8 +156,12 @@ fun HomeScreen(
     // 线路管理弹窗开关：HomeLineSelector 点「线路管理」入口时打开
     var showLineManager by remember { mutableStateOf(false) }
 
-    // 当前生效的来源：手动选择的来源，未选择（或已删除/停用）时回退到第一个启用中的来源
-    val selectedSource = sources.firstOrNull { it.id == vm.homeSourceId } ?: sources.firstOrNull()
+    // 当前生效的来源：手动选择的来源，未选择（或已删除/停用）时回退到第一个启用中的来源。
+    // 回退也要跳过直播源 —— 首页内容由 Emby / TVBox 承载，LIVE 只在直播页生效，
+    // 历史 homeSourceId 若停在 LIVE 上（老版本选过），这里自动落回非直播来源
+    val selectedSource = sources.firstOrNull { it.id == vm.homeSourceId && it.kind != SourceKind.LIVE }
+        ?: sources.firstOrNull { it.kind != SourceKind.LIVE }
+        ?: sources.firstOrNull()
 
     // 首页内容按选中的来源/站点（线路）过滤；无来源时原样返回
     val filteredLibrary = remember(library, selectedSource?.id, vm.homeSiteKey) { vm.filterForHome(library) }
@@ -826,6 +830,9 @@ private fun HomeSourceSelector(
     onSelect: (Long) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    // 首页来源选择屏蔽直播源：LIVE 只在直播页里选（直播页有自己的直播源选择器），
+    // 首页内容（海报墙/轮播/继续观看）由 Emby / TVBox 承载，直播线路混进来只会选中一个空首页
+    val homeSources = remember(sources) { sources.filter { it.kind != SourceKind.LIVE } }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
             Icon(Icons.Filled.Source, contentDescription = "选择来源", tint = Color.White)
@@ -834,7 +841,20 @@ private fun HomeSourceSelector(
             expanded = expanded,
             onDismiss = { expanded = false }
         ) {
-            sources.forEach { src ->
+            if (homeSources.isEmpty()) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "暂无可选来源（直播源请在直播页选择）",
+                            color = AppColors.TextTertiary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    enabled = false,
+                    onClick = {}
+                )
+            }
+            homeSources.forEach { src ->
                 DropdownMenuItem(
                     text = {
                         Text(

@@ -606,10 +606,6 @@ fun TvSettingsScreen(
                                         "仅用于播放你自有或已获授权的内容，相关版权与合法性由内容来源及使用者负责。"
                                 )
                                 TvAboutBlock(
-                                    "官方门户",
-                                    "carrychen.eu.cc"
-                                )
-                                TvAboutBlock(
                                     "开源与致谢",
                                     "播放内核基于 Media3 / ExoPlayer（Apache-2.0）构建，电视端内核集成了 FongMi/TV（GPL-3.0）的开源代码。\n" +
                                         "本应用遵循 GPL-3.0 许可证公开源代码，修改与分发同样适用该许可证。\n" +

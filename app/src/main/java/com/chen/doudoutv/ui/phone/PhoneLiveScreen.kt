@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,6 +144,13 @@ fun PhoneLiveScreen(
     var elapsedSec by remember { mutableIntStateOf(0) }
     var fullscreen by remember { mutableStateOf(false) }
 
+    // ---------- 播放器会话（跨全屏/内嵌共享同一实例）----------
+    // 声明提到加载逻辑之前：换源成功后要在 LaunchedEffect 里直接 session.play 起播首频道
+    val session = remember { LivePlayerSession(activity.lifecycleScope) { msg -> playError = msg } }
+    val exoPlayer: ExoPlayer = remember(session) {
+        session.attach { b, p -> buffering = b; playing = p; if (b) playError = null }
+    }
+
     LaunchedEffect(reloadTick) {
         // 已配置清单分两类（与 TV 端同构）：
         // 显式 = 来源页录入(LIVE) + 自定义源，默认源只从这里选；
@@ -152,7 +163,6 @@ fun PhoneLiveScreen(
             withContext(Dispatchers.IO) { vm.tvBoxLiveUrls() }
         }.getOrNull().orEmpty()
         val explicit = pageLives + customs.map { it.name to it.url }
-        val explicitUrls = explicit.map { it.second }.toHashSet()
         pageSources = pageLives.map { (n, u) -> LiveSourcePrefs.LiveSource(n, u) }
         // 组装平铺选择列表（无分组）：与 TV 端数据源一致
         val pickerList = mutableListOf<LiveSourcePrefs.LiveSource>()
@@ -165,9 +175,14 @@ fun PhoneLiveScreen(
         if (pickerList.isEmpty()) pickerList += LiveSourcePrefs.BUILTIN_SOURCES
         phonePickerSources = pickerList.distinctBy { it.url }
 
-        // 上次选中仅当落在显式清单内才尊重；TVBox 自动提取的残留不当默认源
+        // 上次选中：只要还落在「选择器完整清单」里就尊重（含 TVBox 自动提取项）。
+        // 原来只卡 explicitUrls（来源页 LIVE + 自定义），切到 TVBox 提取的直播源后
+        // saveCurrent 写进的 URL 不在其中，reloadTick 一触发就回退 explicit.firstOrNull()，
+        // 表现为「选了新源、转了个圈、播的还是原来那个」——只有退出重进才真正换源。
+        // explicit 仍只负责「首次无记忆时的默认源」：TVBox 提取地址失效率高，不抢默认。
         val remembered = LiveSourcePrefs.current(context)
-        val chosen = if (remembered.url.isNotBlank() && remembered.url in explicitUrls) {
+        val pickerUrls = phonePickerSources.map { it.url }.toHashSet()
+        val chosen = if (remembered.url.isNotBlank() && remembered.url in pickerUrls) {
             remembered.name to remembered.url
         } else {
             explicit.firstOrNull() ?: tvAuto.firstOrNull()?.let { "TVBox 直播" to it }
@@ -186,6 +201,18 @@ fun PhoneLiveScreen(
         }
         if (parsed != null) {
             live = parsed; loading = false
+            // 换源即生效：频道结构整个换了，旧的 playingGroup/playingChannel 索引可能越界
+            // （currentCh 取到 null、频道栏高亮错位），而且不主动起播的话画面还停在旧流上 ——
+            // 用户看到的就是「转了个圈什么都没变，重进页面才换过来」。这里直接归零并起播首频道。
+            val newGroups = parsed.groups.filter { it.channel.isNotEmpty() }
+            playingGroup = 0; playingChannel = 0; browseGroup = 0
+            elapsedSec = 0; playError = null
+            if (reloadTick > 0 && newGroups.isNotEmpty()) {
+                // reloadTick=0 是首次进入：保持原有交互（进页面不自动拉流，等用户点频道）
+                val first = newGroups[0].channel[0]
+                buffering = true
+                session.play(first)
+            }
         } else {
             // 降级：解析失败 / 超时 → 报错并自动弹源列表，用户手动切到可用源
             live = null; loading = false
@@ -195,12 +222,6 @@ fun PhoneLiveScreen(
     }
 
     val groups = remember(live) { live?.groups?.filter { it.channel.isNotEmpty() } ?: emptyList() }
-
-    // ---------- 播放器会话（跨全屏/内嵌共享同一实例） ----------
-    val session = remember { LivePlayerSession(activity.lifecycleScope) { msg -> playError = msg } }
-    val exoPlayer: ExoPlayer = remember(session) {
-        session.attach { b, p -> buffering = b; playing = p; if (b) playError = null }
-    }
 
     DisposableEffect(playing) {
         if (!playing) { elapsedSec = 0; onDispose {} } else {
@@ -248,6 +269,7 @@ fun PhoneLiveScreen(
                 onBrowseGroup = { browseGroup = it },
                 onSelect = { g, c -> playAt(g, c) },
                 onEnterFullscreen = { fullscreen = true },
+                fullscreen = fullscreen,
                 sourceName = sourceName,
                 elapsedSec = elapsedSec,
                 buffering = buffering,
@@ -573,6 +595,7 @@ private fun PhoneLiveContent(
     browseGroup: Int, onBrowseGroup: (Int) -> Unit,
     onSelect: (Int, Int) -> Unit,
     onEnterFullscreen: () -> Unit,
+    fullscreen: Boolean,
     sourceName: String,
     elapsedSec: Int,
     buffering: Boolean,
@@ -605,11 +628,15 @@ private fun PhoneLiveContent(
             Spacer(Modifier.width(10.dp))
             Text("直播", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight(700))
             Spacer(Modifier.weight(1f))
-            // 源切换按钮：固定在右侧，主题色实底 + 反白文字（原 Brand 色文字在浅色底上对比不足）
+            // 源切换胶囊：轻量玻璃质感（半透明中性底 + 细描边），不再用品牌红实底 ——
+            // 左侧 LIVE 徽标已经是品牌红，右边再来一块红就是两块红打架；
+            // 文案只留来源名 + 下箭头，去掉「直播源」前缀（页面标题已经是「直播」），
+            // 来源名跟随内容自适应宽度（原来固定 96dp，短名留白、长名被砍一半还撑长按钮）
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AppColors.Brand)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(AppColors.GlassBase.copy(alpha = 0.85f))
+                    .border(1.dp, AppColors.Hairline, RoundedCornerShape(999.dp))
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
@@ -618,17 +645,27 @@ private fun PhoneLiveContent(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text("直播源", color = AppColors.OnBrand, fontSize = 11.5.sp, fontWeight = FontWeight(700))
+                    Icon(
+                        Icons.Filled.LiveTv,
+                        contentDescription = null,
+                        tint = AppColors.Brand,
+                        modifier = Modifier.size(13.dp)
+                    )
                     Text(
                         sourceName.ifBlank { "未配置" },
-                        color = AppColors.OnBrand.copy(alpha = 0.9f),
-                        fontSize = 11.sp, fontWeight = FontWeight(600),
+                        color = AppColors.TextPrimary,
+                        fontSize = 12.sp, fontWeight = FontWeight(600),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(96.dp)
+                        modifier = Modifier.widthIn(max = 96.dp)
                     )
-                    Text("▾", color = AppColors.OnBrand, fontSize = 9.5.sp)
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = AppColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }
@@ -640,23 +677,26 @@ private fun PhoneLiveContent(
                 .height(200.dp)
                 .background(Color.Black)
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        this.player = exoPlayer
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        useController = false
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        // 关闭 media3 自带 spinner：加载图标只由页面 overlay 唯一提供，避免双重转圈
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    }
-                },
-                // 每次都重新设置 player，确保 surface 正确绑定：
-                // 全屏 Dialog 打开时全屏 PlayerView 夺走同一 exoPlayer 的 surface；
-                // 全屏关闭后内嵌 PlayerView 必须重新绑定 player 才能恢复画面渲染
-                update = { pv -> pv.player = exoPlayer }
-            )
+            // key(fullscreen)：全屏 Dialog 打开时它的 PlayerView 会夺走 exoPlayer 的 surface；
+            // 全屏关闭后内嵌 PlayerView 的 update 块再设同一引用，Media3 setPlayer 是幂等的
+            // （if this.player === player return），不会重新绑 surface。
+            // key 变化会让 AndroidView 销毁旧 PlayerView、重建 factory、首次 setPlayer 正确绑定。
+            key(fullscreen) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            this.player = exoPlayer
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            useController = false
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            // 关闭 media3 自带 spinner：加载图标只由页面 overlay 唯一提供，避免双重转圈
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        }
+                    },
+                    update = { pv -> pv.player = exoPlayer }
+                )
+            }
 
             // 底部控制条
             Row(

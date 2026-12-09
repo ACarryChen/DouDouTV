@@ -24,11 +24,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -79,8 +82,11 @@ import com.chen.doudoutv.ui.tv.TvPillButton
 import com.chen.doudoutv.ui.tv.TvPagePadding
 import com.chen.doudoutv.ui.tv.TvSourceMinCellWidth
 import com.chen.doudoutv.ui.tv.TvTextField
+import com.chen.doudoutv.ui.tv.tvClaimFocusOnEnter
+import com.chen.doudoutv.ui.tv.tvFocusRoute
 import com.chen.doudoutv.ui.tv.tvGridColumns
 import com.chen.doudoutv.ui.tv.tvFocusRing
+import com.chen.doudoutv.ui.tv.tvResumeTick
 
 /**
  * TV 端来源管理 —— 10 英尺界面。
@@ -99,6 +105,18 @@ import com.chen.doudoutv.ui.tv.tvFocusRing
 fun TvSourcesScreen(vm: LibraryViewModel) {
     val sources by vm.sources.collectAsStateWithLifecycle()
 
+    // 焦点入口锚点（R7）：扫码维护按钮优先 —— 它是引导用户用手机扫码录入来源的主要入口，
+    // 遥控器进来先让它站着；退出播放器或退回来时也恢复到这里。
+    val pairButtonFocus = remember { FocusRequester() }
+    val firstCardFocus = remember { FocusRequester() }
+    val resumeTick = tvResumeTick()
+    tvClaimFocusOnEnter(
+        tick = resumeTick,
+        anchorsProvider = { listOfNotNull(pairButtonFocus) },
+        settleMillis = 120,
+        keepTop = true
+    )
+
     var showAdd by remember { mutableStateOf(false) }
     var showPair by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SourceEntity?>(null) }
@@ -112,7 +130,8 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
     val lives = remember(sources) { sources.filter { it.kind == SourceKind.LIVE } }
 
     // 直播页空态「前往来源页录入」的跨页一次性意图：拉起添加面板并预选「直播源」
-    var addKind by remember { mutableStateOf(SourceKind.EMBY) }
+    // 默认选 TVBox —— 它不需要服务器地址/登录，对新用户最友好；Emby 需要额外服务端
+    var addKind by remember { mutableStateOf(SourceKind.TVBOX) }
     val autoAdd by vm.autoAddSource.collectAsStateWithLifecycle()
     LaunchedEffect(autoAdd) {
         if (autoAdd) {
@@ -121,9 +140,9 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
             vm.consumeAutoAddSource()
         }
     }
-    // 面板收起后回落默认类型，之后手动「添加来源」仍从 Emby 起
+    // 面板收起后回落默认类型，之后手动「添加来源」仍从 TVBox 起
     LaunchedEffect(showAdd) {
-        if (!showAdd) addKind = SourceKind.EMBY
+        if (!showAdd) addKind = SourceKind.TVBOX
     }
 
     BoxWithConstraints {
@@ -145,7 +164,10 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
         // 加间距 22，底下是「分割线 1 + 间距 12 + 统计行 ~20」，连同上下各 14dp 内边距约 159dp。
         // 原来的 0.72 比例 + 210dp 下限是带图标那一版留下的，多出来的 51dp 全被 SpaceBetween
         // 撑成 URL 和分割线之间的空洞。这里留 17dp 余量，既不再空，也不至于把统计行挤出去。
-        val cardHeight = (cardWidth * 0.58f).coerceIn(176.dp, 210.dp)
+        // 高度压缩：从 176-210dp 降到 152-190dp。
+        // 原来卡片里名称→徽章 10dp、徽章→URL 12dp、URL→分割线 12dp、分割线→统计 12dp，
+        // 中间三处大 spacer 合计 46dp。现在各段缩到 6+6+4 = 16dp，省 30dp 空间。
+        val cardHeight = (cardWidth * 0.54f).coerceIn(160.dp, 198.dp)
 
         Box(Modifier.fillMaxSize().themeBackdrop()) {
 
@@ -184,17 +206,26 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                             color = TvText.Body
                         )
                     }
-                    TvPillButton(
-                        text = "添加来源",
-                        primary = true,
-                        size = TvButtonSize.Sm,
-                        onClick = { showAdd = true }
-                    )
+                    // 扫码维护是主要入口（primary=true），遥控器进来焦点先落它；
+                    // 向下显式路由到首张卡片，不让焦点穿越分组头直接跳去第二张
                     TvPillButton(
                         text = "扫码维护",
+                        primary = true,
+                        size = TvButtonSize.Sm,
+                        icon = Icons.Filled.QrCode,
+                        modifier = Modifier
+                            .focusRequester(pairButtonFocus)
+                            .tvFocusRoute(down = firstCardFocus),
+                        onClick = { showPair = true }
+                    )
+                    // 添加来源是次入口（primary=false），和扫码维护共享 TvPillButton 规范 ——
+                    // 同圆角、同字号、同焦点白边，只是没有品牌渐变实底
+                    TvPillButton(
+                        text = "添加来源",
                         primary = false,
                         size = TvButtonSize.Sm,
-                        onClick = { showPair = true }
+                        icon = Icons.Filled.Add,
+                        onClick = { showAdd = true }
                     )
                 }
             }
@@ -210,9 +241,14 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                 // ---- Emby 分组标题 ----
                 if (embys.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(this.maxLineSpan) }) {
-                        TvGroupHeader(title = "Emby 媒体服务器", count = embys.size)
+                        TvGroupHeader(title = "Emby", count = embys.size)
                     }
-                    items(embys, key = { "emby-${it.id}" }) { src ->
+                    itemsIndexed(embys, key = { _, src -> "emby-${src.id}" }) { index, src ->
+                        // 每张卡 ↑ 都明确回到扫码维护按钮 —— 不穿越分组头导致方向感丢失；
+                        // Emby 组首张额外挂 firstCardFocus，让顶栏扫码维护按钮 ↓ 能显式路由到这里
+                        val isFirstEmby = index == 0
+                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
+                            .then(if (isFirstEmby) Modifier.focusRequester(firstCardFocus) else Modifier)
                         TvSourceCard(
                             source = src,
                             width = cardWidth,
@@ -221,6 +257,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                             busy = vm.isSourceSyncing(src.id),
                             count = vm.sourceCounts[src.id],
                             lastSync = vm.lastSyncOf(src.id),
+                            extraModifier = extra,
                             onMenu = { menuSource = src }
                         )
                     }
@@ -229,9 +266,12 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                 // ---- TVBox 分组标题 ----
                 if (tvboxes.isNotEmpty()) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(this.maxLineSpan) }) {
-                        TvGroupHeader(title = "TVBox 接口", count = tvboxes.size)
+                        TvGroupHeader(title = "TVBox", count = tvboxes.size)
                     }
-                    items(tvboxes, key = { "tvbox-${it.id}" }) { src ->
+                    itemsIndexed(tvboxes, key = { _, src -> "tvbox-${src.id}" }) { index, src ->
+                        val isFirstTvbox = index == 0 && embys.isEmpty()
+                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
+                            .then(if (isFirstTvbox) Modifier.focusRequester(firstCardFocus) else Modifier)
                         TvSourceCard(
                             source = src,
                             width = cardWidth,
@@ -240,6 +280,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                             busy = vm.isSourceSyncing(src.id),
                             count = vm.sourceCounts[src.id],
                             lastSync = vm.lastSyncOf(src.id),
+                            extraModifier = extra,
                             onMenu = { menuSource = src }
                         )
                     }
@@ -250,18 +291,23 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(this.maxLineSpan) }) {
                         TvGroupHeader(title = "直播源", count = lives.size)
                     }
-                    items(lives, key = { "live-${it.id}" }) { src ->
+                    itemsIndexed(lives, key = { _, src -> "live-${src.id}" }) { index, src ->
+                        val isFirstLive = index == 0 && embys.isEmpty() && tvboxes.isEmpty()
+                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
+                            .then(if (isFirstLive) Modifier.focusRequester(firstCardFocus) else Modifier)
                         TvSourceCard(
                             source = src,
                             width = cardWidth,
                             // 直播源行高单独收紧（内容实测约 131dp + 紧凑内边距 18dp ≈ 149dp，留余量）：
                             // Emby / TVBox 仍用 cardHeight，共享列宽不变，互不影响
-                            height = (cardWidth * 0.46f).coerceIn(156.dp, 172.dp),
+                            // LIVE 卡也跟着压缩到 136-152dp，和 Emby/TVBox 保持同一张网格的视觉密度
+                            height = (cardWidth * 0.44f).coerceIn(136.dp, 152.dp),
                             isActiveHome = src.id == activeHomeId,
                             busy = vm.isSourceSyncing(src.id),
                             count = vm.sourceCounts[src.id],
                             lastSync = vm.lastSyncOf(src.id),
                             dense = true,
+                            extraModifier = extra,
                             onMenu = { menuSource = src }
                         )
                     }
@@ -421,6 +467,9 @@ private fun TvSourceCard(
     lastSync: Long,
     // 直播源卡片走紧凑内边距：内容一项不少，卡片更矮，单屏多放行；Emby/TVBox 保持原排版
     dense: Boolean = false,
+    // 外部注入的额外 Modifier：焦点路由（up/down）、入口 anchor 的 focusRequester 等。
+    // 放到最前面，让内部的 width/height/graphicsLayer/tvCardSurface 都能覆盖掉冲突。
+    extraModifier: Modifier = Modifier,
     onMenu: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -434,7 +483,7 @@ private fun TvSourceCard(
     val disabledAlpha = if (!source.enabled) 0.5f else 1f
 
     Box(
-        Modifier
+        extraModifier
             .width(width)
             .height(height)
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = disabledAlpha }
@@ -448,7 +497,10 @@ private fun TvSourceCard(
     ) {
         Column(
             Modifier.fillMaxSize().padding(if (dense) 9.dp else 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            // 不再用 Arrangement.SpaceBetween —— 它会把上半部分（名称+徽章+URL）
+            // 和下半部分（分割线+统计）硬撑到卡片顶底，中间空洞由剩余高度填，
+            // 卡片一矮就露馅。改成 Arrangement.SpaceEvenly 让行之间的间距均匀但紧凑
+            verticalArrangement = Arrangement.SpaceEvenly
         ) {
             // 上半部分：名称 + 状态圆点 + 徽章 + URL
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -477,7 +529,7 @@ private fun TvSourceCard(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // 徽章行
                 Row(
@@ -515,7 +567,7 @@ private fun TvSourceCard(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // URL
                 Text(
@@ -527,34 +579,38 @@ private fun TvSourceCard(
                 )
             }
 
-            // 底部：分割线 + 统计信息
+            // 底部：分割线 + 统计信息 —— 分割线不再额外占 12dp 间距，改成 4dp
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     Modifier.fillMaxWidth().height(1.dp).background(AppColors.SurfaceHi)
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        count?.let {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                androidx.compose.material3.Icon(
-                                    imageVector = androidx.compose.material.icons.Icons.Filled.Movie,
-                                    contentDescription = null,
-                                    tint = TvText.Body,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "$it 部",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TvText.Body
-                                )
+                        // LIVE 源不显示「N 部」：itemCount 统计的是 Emby/TVBox 的 MediaEntity，
+                        // LIVE 源不写 media 表，数字要么是 0 要么是别的库串过来的
+                        if (source.kind != SourceKind.LIVE) {
+                            count?.let {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = androidx.compose.material.icons.Icons.Filled.Movie,
+                                        contentDescription = null,
+                                        tint = TvText.Body,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "$it 部",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TvText.Body
+                                    )
+                                }
                             }
                         }
                         if (source.kind == SourceKind.EMBY) {
@@ -594,6 +650,14 @@ private fun TvSourceCard(
                                 }
                             }
                         }
+                        if (source.kind == SourceKind.LIVE) {
+                            // 与手机端来源卡统计行保持一致：「LIVE 源 · 实时频道」
+                            Text(
+                                text = "LIVE 源 · 实时频道",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TvText.Body
+                            )
+                        }
                     }
                     // 同步中：进度环挪到统计行右端，替掉「多久没同步」这一项。
                     // 原先挂在卡片右上角，而名称去掉了图标、状态圆点提到同一行占住右上角，
@@ -614,7 +678,9 @@ private fun TvSourceCard(
                                 color = TvText.Meta
                             )
                         }
-                    } else {
+                    } else if (source.kind != SourceKind.LIVE) {
+                        // LIVE 源没有同步时间概念（lastSyncAt 恒 0，会显示成「从未同步」），
+                        // 手机端 LIVE 卡也没有这一项 —— 这里同样不显示
                         Text(
                             text = tvRelativeTime(lastSync),
                             style = MaterialTheme.typography.labelSmall,
@@ -628,17 +694,32 @@ private fun TvSourceCard(
 }
 
 /* ========================================================
-   TvKindBadge
+   TvKindBadge —— 三端来源类型徽章
+   Emby 品牌红 · TVBox 青蓝 · LIVE 鲜绿
    ======================================================== */
 @Composable
 private fun TvKindBadge(kind: SourceKind) {
-    val bg = if (kind == SourceKind.EMBY) AppColors.Brand.copy(alpha = 0.16f) else AppColors.SurfaceHi
-    val fg = if (kind == SourceKind.EMBY) AppColors.Brand else TvText.Body
+    // 三端来源类型各配一个语义色：Emby 走主品牌红（服务器/登录），
+    // TVBox 走青蓝（接口聚合），LIVE 走鲜绿（直播在线感）。
+    // 之前只有 Emby 有颜色、其余两端都用灰色 SurfaceHi，视觉上像"没激活"的次要标签。
+    val (bg, fg, label) = when (kind) {
+        SourceKind.EMBY -> Triple(AppColors.Brand.copy(alpha = 0.16f), AppColors.Brand, "EMBY")
+        SourceKind.TVBOX -> Triple(
+            androidx.compose.ui.graphics.Color(0xFF06B6D4).copy(alpha = 0.18f),
+            androidx.compose.ui.graphics.Color(0xFF22D3EE),
+            "TVBOX"
+        )
+        SourceKind.LIVE -> Triple(
+            AppColors.Ok.copy(alpha = 0.16f),
+            AppColors.Ok,
+            "LIVE"
+        )
+    }
     Box(
         Modifier.background(bg, Radius.Sm).padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
-            text = if (kind == SourceKind.EMBY) "EMBY" else if (kind == SourceKind.TVBOX) "TVBOX" else "LIVE",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             fontWeight = FontWeight.SemiBold
@@ -762,7 +843,7 @@ private fun tvRelativeTime(ts: Long): String {
 @Composable
 private fun TvSourceFormPanel(
     initial: SourceEntity?,
-    initialKind: SourceKind = SourceKind.EMBY,
+    initialKind: SourceKind = SourceKind.TVBOX,
     onDismiss: () -> Unit,
     onConfirm: (String, SourceKind, String, String, String) -> Unit
 ) {
@@ -848,14 +929,14 @@ private fun TvSourceFormPanel(
                             )
                             Spacer(Modifier.width(4.dp))
                             TvFilterChip(
-                                text = "Emby 媒体服务器",
-                                selected = kind == SourceKind.EMBY,
-                                onClick = { kind = SourceKind.EMBY }
-                            )
-                            TvFilterChip(
-                                text = "TVBox 接口",
+                                text = "TVBox",
                                 selected = kind == SourceKind.TVBOX,
                                 onClick = { kind = SourceKind.TVBOX }
+                            )
+                            TvFilterChip(
+                                text = "Emby",
+                                selected = kind == SourceKind.EMBY,
+                                onClick = { kind = SourceKind.EMBY }
                             )
                             TvFilterChip(
                                 text = "直播源",
@@ -890,48 +971,30 @@ private fun TvSourceFormPanel(
                             onValueChange = { location = it }
                         )
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = if (kind == SourceKind.EMBY) {
-                                "支持 HTTPS 反向代理；局域网可用 http://192.168.x.x:8920"
-                            } else if (kind == SourceKind.TVBOX) {
-                                "需填 TVBox 配置 JSON 地址（含 spider 与 type=3 站点）"
-                            } else {
-                                "支持 m3u8 单流与 txt / json 频道列表；保存后直播页立即可用"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TvText.Meta
-                        )
                     }
 
                     // Emby 账号 + 密码
                     if (kind == SourceKind.EMBY) {
                         item {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    TvFormField(
-                                        label = "用户名",
-                                        required = true,
-                                        value = username,
-                                        placeholder = "admin",
-                                        onEditingChange = { inputEditing = it },
-                                        onValueChange = { username = it }
-                                    )
-                                }
-                                Box(Modifier.weight(1f)) {
-                                    TvFormField(
-                                        label = "密码",
-                                        required = true,
-                                        value = password,
-                                        placeholder = "••••••••",
-                                        isPassword = true,
-                                        onEditingChange = { inputEditing = it },
-                                        onValueChange = { password = it }
-                                    )
-                                }
-                            }
+                            TvFormField(
+                                label = "用户名",
+                                required = true,
+                                value = username,
+                                placeholder = "admin",
+                                onEditingChange = { inputEditing = it },
+                                onValueChange = { username = it }
+                            )
+                        }
+                        item {
+                            TvFormField(
+                                label = "密码",
+                                required = true,
+                                value = password,
+                                placeholder = "••••••••",
+                                isPassword = true,
+                                onEditingChange = { inputEditing = it },
+                                onValueChange = { password = it }
+                            )
                         }
                     }
 
