@@ -112,8 +112,8 @@ fun ContinueCard(
             .focusable()
     ) {
         // 无图或死链时露出渐变兜底，不再是一块纯色矩形；图上已经压了片名，占位只放首字
-        PosterArt(model = image, contentDescription = item.continueDisplayTitle) {
-            PosterFallback(title = item.continueDisplayTitle, showTitle = false, titleFontSize = 30.sp)
+        PosterArt(model = image, contentDescription = item.continueTitle) {
+            PosterFallback(title = item.continueTitle, showTitle = false, titleFontSize = 30.sp)
         }
 
         // 左侧压暗，保证文字可读
