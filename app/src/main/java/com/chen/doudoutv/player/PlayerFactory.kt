@@ -141,14 +141,12 @@ object PlayerFactory {
             if (code != 404 && code != 403 && code != 412) return response
             val host = request.url.host
             if (code == 404) {
-                Log.e("PlayerHttp", "404 Not Found — 资源已失效 ${LogGate.url(context, request.url.toString())}")
                 response.close()
                 throw java.io.IOException(
                     "HTTP 404: 该资源已失效（$host），可能是云盘分享链接过期或内容被移除。"
                 )
             }
             // 403/412 = Cookie 失效或签名过期（云盘常见）
-            Log.e("PlayerHttp", "$code ${response.message} — 认证失效 host=$host")
             response.close()
             throw java.io.IOException(
                 "HTTP $code: 访问被拒绝（$host），云盘 Cookie 或登录状态可能已过期。"
@@ -247,15 +245,6 @@ object PlayerFactory {
                         val retry = freshConnectionPerChunk(
                             normalizer.shiftRange(original, prefix, retryChunk),
                             urlKey
-                        )
-                        // 只留这一条决策日志：切换通道是一次性的，分片级流水账已删
-                        // 协议是能不能真的换连接的证据：http/1.1 才认 Connection: close，
-                        // h2 下 OkHttp 会直接丢掉这个头（此时日志里会显示 h2，说明得换别的招）
-                        Log.w(
-                            "PlayerHttp",
-                            "整文件 200（${cl / 1024 / 1024}MB，${plan?.evidence ?: "容器未识别"}）" +
-                                "改走 Range 通道：${retry.header("Range")}，" +
-                                "分块换连接=$observedProtocol"
                         )
                         val retryResponse = chain.proceed(retry)
                         return@Interceptor failOnDeadStatus(retry, retryResponse)
@@ -514,14 +503,6 @@ object PlayerFactory {
             // —— 与 MIME 能判定时默认工厂返回「首选 + 全部」的行为一致。
             val all = fallback.createExtractors(named, emptyMap())
             val (preferred, rest) = all.partition { matches(type, it) }
-            Log.w(
-                "PlayerFactory",
-                "MIME=${contentType ?: "无"} 探测容器=${detected?.label ?: "无"} " +
-                    "filename=${filename ?: "无"} " +
-                    "按${if (detected != null) "探测" else "名"}优先=" +
-                    preferred.joinToString { it.javaClass.simpleName }.ifEmpty { "无" } +
-                    " 共${all.size}个候选（嗅探定夺）"
-            )
             return (preferred + rest).toTypedArray()
         }
 

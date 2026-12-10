@@ -871,7 +871,6 @@ class PhonePlayerActivity : ComponentActivity() {
 
         override fun onError(msg: String) {
             setLoading(false)
-            Log.e("PhonePlayer", "kernel error: $msg")
             val p = player
             // 片尾的坏数据不当故障报：按看完落盘，让连播接手（与 classic 路径同口径）
             if (p != null && isTailSourceError(p)) {
@@ -992,7 +991,6 @@ class PhonePlayerActivity : ComponentActivity() {
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     setLoading(false)
-                    Log.e("PhonePlayer", "player error: ${error.errorCodeName} ${error.message}", error)
                     if (isTailSourceError(p)) {
                         // 片尾的坏数据不当故障报：按看完落盘，让连播接手
                         if (endedEpisodeId != (current?.id ?: 0L)) {
@@ -1035,7 +1033,6 @@ class PhonePlayerActivity : ComponentActivity() {
             onSuccess = { it },
             onFailure = {
                 val msg = it.message ?: "云盘解析失败"
-                Log.w("PhonePlayer", "resolvePlayUrl failed: $msg")
                 if (gen == playGeneration) toastState = msg
                 null
             }
@@ -1387,7 +1384,6 @@ class PhonePlayerActivity : ComponentActivity() {
                     }
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         setLoading(false)
-                        Log.e("PhonePlayer", "player error: ${error.errorCodeName} ${error.message}", error)
                         if (isTailSourceError(np)) {
                             // 同第一个 listener：片尾的坏数据按看完处理，交给连播
                             if (endedEpisodeId != (current?.id ?: 0L)) {
@@ -1465,8 +1461,6 @@ class PhonePlayerActivity : ComponentActivity() {
             val next = episodeList.getOrNull(episodeIndex() + 1) ?: return@launch
             runCatching {
                 MediaRepository(this@PhonePlayerActivity).resolveTvBoxPlayUrl(next)
-            }.onFailure {
-                Log.w("PhonePlayer", "下一集预热失败 mediaId=${next.id}：${it.message}")
             }
         }
     }
@@ -1503,7 +1497,6 @@ class PhonePlayerActivity : ComponentActivity() {
             deadStatusRetriedId == ep.id
         ) return false
         deadStatusRetriedId = ep.id
-        Log.w("PhonePlayer", "死链重试：强制重新解析 mediaId=${ep.id} cause=$causeMsg")
         startPlayback(ep, maxOf(p.currentPosition, ep.positionMs), baseHeaders, forceRefresh = true)
         return true
     }

@@ -251,9 +251,6 @@ private fun qrBitmap(text: String, sizePx: Int = 512): Pair<Bitmap?, String?> {
         }
         bmp to null
     } catch (t: Throwable) {
-        // 之前这里是 runCatching{}.getOrNull()：异常被吞成 null，界面上就永远停在「正在生成…」，
-        // 慢和挂掉长得一模一样。类名一并摆到屏幕上，没连数据线也能看出根因。
-        Log.e(TAG, "二维码 失败 矩阵=$matrixW 耗时=${android.os.SystemClock.elapsedRealtime() - t0}ms", t)
         null to "${t.javaClass.simpleName}: ${t.message}"
     }
 }

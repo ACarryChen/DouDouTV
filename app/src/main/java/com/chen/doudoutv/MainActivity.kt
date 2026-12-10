@@ -64,8 +64,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 诊断：savedInstanceState 非空 = 本 Activity 是重建出来的（爬虫壳 finish、系统配置变更都算）。
-        Log.e("DouDouTvNav", "MainActivity.onCreate 重建恢复=${savedInstanceState != null} pid=${Process.myPid()}")
         // 颜色模式：开机先落 Prefs 里存的那档 + 当前系统深浅，避免「跟随系统」档首帧闪暗色；
         // 之后系统切换深浅色由 DouDouTvTheme 里的 SideEffect 随配置同步
         AppColors.themeMode = Prefs.themeMode
@@ -118,14 +116,12 @@ class MainActivity : ComponentActivity() {
      */
     override fun finish() {
         val stack = Log.getStackTraceString(Throwable())
-        Log.e("DouDouTvNav", "MainActivity.finish() 被调用\n$stack")
 
         // 详情页/播放页期间一律忽略 finish()：
         // 内嵌爬虫壳在拉取详情（尤其是网盘线路）时会顺手结束宿主 Activity，
         // 之前用 recreate() 兜底，结果一进详情就被打回首页，表现就是「点详情直接闪退」。
         // 这里直接吞掉，页面保持不动；进程也不会退出。
         if (detailVisible) {
-            Log.e("DouDouTvNav", "详情页期间拦截 finish()，保持当前页面")
             return
         }
 
@@ -137,11 +133,9 @@ class MainActivity : ComponentActivity() {
             }
             spiderRestartCount++
             if (spiderRestartCount <= 3) {
-                Log.e("DouDouTvNav", "拦截爬虫壳的 finish()，recreate() 原地重建 MainActivity")
                 recreate()
                 return
             }
-            Log.e("DouDouTvNav", "爬虫壳连续触发 finish() 超过 3 次，放行以免无限重建")
         }
         super.finish()
     }
@@ -153,7 +147,6 @@ class MainActivity : ComponentActivity() {
      * 只看 finish 日志会误判成「没人销毁过」。
      */
     override fun onDestroy() {
-        Log.e("DouDouTvNav", "MainActivity.onDestroy isFinishing=$isFinishing pid=${Process.myPid()}")
         super.onDestroy()
     }
 }

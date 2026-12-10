@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,6 +60,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,7 +126,15 @@ fun PhoneLiveScreen(
     val context = LocalContext.current
     val activity = context as ComponentActivity
 
-    var live by remember { mutableStateOf<com.fongmi.android.tv.bean.Live?>(null) }
+    // 【重要】FongMi 的 Live.equals() 只比较 name（Live.java:379-384），而 LiveRepository.parse
+    // 建的是 Live("Custom", url)，name 恒为 "Custom"：
+    //   · mutableStateOf 默认用结构相等策略 → 换源时 live = parsed 被判定「没变」而丢弃写入，
+    //     界面继续显示上一个源的频道（症状：切换源后还播旧的，必须重进页面才对）；
+    //   · remember(live) 的 key 同样走 equals → 缓存永不失效。
+    // 改用引用相等 + liveEpoch 做 remember key，保证换源穿透到 UI。
+    var live by remember { mutableStateOf<com.fongmi.android.tv.bean.Live?>(null, referentialEqualityPolicy()) }
+    /** 每次解析出新 Live 自增：作为 remember 的 key，绕开 Live.equals 只比 name 的坑 */
+    var liveEpoch by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var sourceName by remember { mutableStateOf("") }
@@ -143,6 +154,8 @@ fun PhoneLiveScreen(
     var playError by remember { mutableStateOf<String?>(null) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var fullscreen by remember { mutableStateOf(false) }
+    /** 全屏朝向：false = 横屏全屏，true = 竖屏全屏（内嵌页两个图标按钮分别进入） */
+    var fullscreenPortrait by remember { mutableStateOf(false) }
 
     // ---------- 播放器会话（跨全屏/内嵌共享同一实例）----------
     // 声明提到加载逻辑之前：换源成功后要在 LaunchedEffect 里直接 session.play 起播首频道
@@ -175,14 +188,11 @@ fun PhoneLiveScreen(
         if (pickerList.isEmpty()) pickerList += LiveSourcePrefs.BUILTIN_SOURCES
         phonePickerSources = pickerList.distinctBy { it.url }
 
-        // 上次选中：只要还落在「选择器完整清单」里就尊重（含 TVBox 自动提取项）。
-        // 原来只卡 explicitUrls（来源页 LIVE + 自定义），切到 TVBox 提取的直播源后
-        // saveCurrent 写进的 URL 不在其中，reloadTick 一触发就回退 explicit.firstOrNull()，
-        // 表现为「选了新源、转了个圈、播的还是原来那个」——只有退出重进才真正换源。
-        // explicit 仍只负责「首次无记忆时的默认源」：TVBox 提取地址失效率高，不抢默认。
+        // 直接信任 saveCurrent 写入的值（主线程同步写 SharedPreferences，本块 IO 协程里读一定可见）。
+        // 不再额外做 pickerUrls 校验 —— pickerUrls 来自三个不同数据源，任何 normalize/trim 差异
+        // （来源页 source.location vs LiveSourcePrefs.url）都会让校验失败，表现为"切了源还是旧的"。
         val remembered = LiveSourcePrefs.current(context)
-        val pickerUrls = phonePickerSources.map { it.url }.toHashSet()
-        val chosen = if (remembered.url.isNotBlank() && remembered.url in pickerUrls) {
+        val chosen = if (remembered.url.isNotBlank()) {
             remembered.name to remembered.url
         } else {
             explicit.firstOrNull() ?: tvAuto.firstOrNull()?.let { "TVBox 直播" to it }
@@ -201,6 +211,7 @@ fun PhoneLiveScreen(
         }
         if (parsed != null) {
             live = parsed; loading = false
+            liveEpoch++
             // 换源即生效：频道结构整个换了，旧的 playingGroup/playingChannel 索引可能越界
             // （currentCh 取到 null、频道栏高亮错位），而且不主动起播的话画面还停在旧流上 ——
             // 用户看到的就是「转了个圈什么都没变，重进页面才换过来」。这里直接归零并起播首频道。
@@ -221,7 +232,9 @@ fun PhoneLiveScreen(
         }
     }
 
-    val groups = remember(live) { live?.groups?.filter { it.channel.isNotEmpty() } ?: emptyList() }
+    // key 用 liveEpoch，不用 live 本身 —— Live.equals 只比 name（恒为 "Custom"），
+    // 用 live 当 key 会让缓存永不失效，换源后频道列表还停留在旧源的数据上。
+    val groups = remember(liveEpoch) { live?.groups?.filter { it.channel.isNotEmpty() } ?: emptyList() }
 
     DisposableEffect(playing) {
         if (!playing) { elapsedSec = 0; onDispose {} } else {
@@ -268,7 +281,8 @@ fun PhoneLiveScreen(
                 browseGroup = browseGroup,
                 onBrowseGroup = { browseGroup = it },
                 onSelect = { g, c -> playAt(g, c) },
-                onEnterFullscreen = { fullscreen = true },
+                onEnterFullscreen = { fullscreenPortrait = false; fullscreen = true },
+                onEnterPortraitFullscreen = { fullscreenPortrait = true; fullscreen = true },
                 fullscreen = fullscreen,
                 sourceName = sourceName,
                 elapsedSec = elapsedSec,
@@ -326,7 +340,9 @@ fun PhoneLiveScreen(
             onPlayPause = {
                 if (session.player?.isPlaying == true) session.setPlaying(false) else session.setPlaying(true)
             },
-            onExit = { fullscreen = false }
+            onExit = { fullscreen = false },
+            // 竖屏全屏：保持设备当前朝向；横屏全屏：强制横屏
+            portrait = fullscreenPortrait
         )
     }
 }
@@ -352,7 +368,9 @@ private fun PhoneLiveFullscreenDialog(
     playing: Boolean,
     playError: String?,
     onPlayPause: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    /** true = 竖屏全屏，false = 横屏全屏 */
+    portrait: Boolean = false
 ) {
     val elapsedText = "%02d:%02d:%02d".format(elapsedSec / 3600, (elapsedSec / 60) % 60, elapsedSec % 60)
     val currentCh = groups.getOrNull(playingGroup)?.channel?.getOrNull(playingChannel)
@@ -371,11 +389,18 @@ private fun PhoneLiveFullscreenDialog(
     ) {
         // Dialog 窗口级沉浸式：与点播 Activity 的 enterImmersive 完全同源
         val composeView = LocalView.current
-        DisposableEffect(composeView) {
+        // key 里带 portrait：横屏/竖屏全屏切换时需要重设 requestedOrientation，
+        // 否则仍沿用上一次的朝向设置
+        DisposableEffect(composeView, portrait) {
             val window = (composeView.parent as? DialogWindowProvider)?.window
             val original = activity.requestedOrientation
             if (window != null) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                // 竖屏全屏保持设备当前朝向（不强制旋转），横屏全屏强制横屏
+                activity.requestedOrientation = if (portrait) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     window.attributes = window.attributes.apply {
@@ -468,15 +493,26 @@ private fun PhoneLiveFullscreenDialog(
                 }
             )
 
-            // 频道抽屉
+            // 频道抽屉：横屏从右侧滑出，竖屏从底部升起（竖屏宽度窄，
+            // 300dp 的右侧抽屉会盖住大半个画面）
             AnimatedVisibility(
                 visible = drawerOpen,
-                enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 4 }),
-                exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 4 }),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, bottom = 8.dp, end = 8.dp)
-                    .width(300.dp)
+                enter = if (portrait) fadeIn() + slideInVertically(initialOffsetY = { it / 4 })
+                        else fadeIn() + slideInVertically(initialOffsetY = { -it / 4 }),
+                exit = if (portrait) fadeOut() + slideOutVertically(targetOffsetY = { it / 4 })
+                       else fadeOut() + slideOutVertically(targetOffsetY = { -it / 4 }),
+                modifier = if (portrait) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(8.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, bottom = 8.dp, end = 8.dp)
+                        .width(300.dp)
+                }
             ) {
                 Box(
                     Modifier
@@ -595,6 +631,7 @@ private fun PhoneLiveContent(
     browseGroup: Int, onBrowseGroup: (Int) -> Unit,
     onSelect: (Int, Int) -> Unit,
     onEnterFullscreen: () -> Unit,
+    onEnterPortraitFullscreen: () -> Unit,
     fullscreen: Boolean,
     sourceName: String,
     elapsedSec: Int,
@@ -720,10 +757,25 @@ private fun PhoneLiveContent(
                     modifier = Modifier.width(120.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                // 全屏按钮：与点播播放器同款图标资源 doudou_ic_fullscreen，保证两端控件视觉统一
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                // 竖屏全屏按钮（图标）：在横屏全屏左侧，两者都只保留图标、不带文字
+                Image(
+                    painter = painterResource(R.drawable.doudou_ic_fullscreen_portrait),
+                    contentDescription = "竖屏全屏",
+                    modifier = Modifier
+                        .clip(Radius.Md)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        ) { onEnterPortraitFullscreen() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                // 横屏全屏按钮：与点播播放器同款图标资源 doudou_ic_fullscreen，保证两端控件视觉统一
+                Image(
+                    painter = painterResource(R.drawable.doudou_ic_fullscreen),
+                    contentDescription = "全屏",
                     modifier = Modifier
                         .clip(Radius.Md)
                         .background(Color.White.copy(alpha = 0.14f))
@@ -731,15 +783,9 @@ private fun PhoneLiveContent(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() }
                         ) { onEnterFullscreen() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    androidx.compose.foundation.Image(
-                        painter = painterResource(R.drawable.doudou_ic_fullscreen),
-                        contentDescription = "全屏",
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text("全屏", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight(600))
-                }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .size(14.dp)
+                )
             }
 
             // 缓冲指示（条件渲染，避免 AnimatedVisibility 作用域重载冲突）

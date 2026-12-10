@@ -55,7 +55,6 @@ class LivePlayerSession(
             override fun onDecodeChanged() {}
             override fun onMediaOptionsChanged() {}
             override fun onError(msg: String) {
-                android.util.Log.e("DodoLive", "PlayerManager error: $msg")
                 onPlayError(msg)
             }
             override fun onPlayerRebuild(newPlayer: Player) {}
@@ -97,14 +96,9 @@ class LivePlayerSession(
                     val result = LiveApi.getUrl(channel)
                     val real = result.realUrl?.takeIf { it.isNotBlank() }
                         ?: channel.current.orEmpty()
-                    android.util.Log.i(
-                        "DodoLive",
-                        "resolve ${channel.name}: url=[$real] headers=${result.header}"
-                    )
                     real to result.header
                 }
             } catch (e: Exception) {
-                android.util.Log.e("DodoLive", "getUrl failed: ${channel.name}", e)
                 channel.current.orEmpty() to emptyMap()
             }
             if (token != playToken) return@launch

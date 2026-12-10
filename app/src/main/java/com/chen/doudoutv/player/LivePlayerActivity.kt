@@ -128,7 +128,7 @@ class LivePlayerActivity : ComponentActivity() {
             override fun onTracksChanged() {}
             override fun onDecodeChanged() {}
             override fun onMediaOptionsChanged() {}
-            override fun onError(msg: String) { android.util.Log.e("DodoLiveTV", "onError: $msg") }
+            override fun onError(msg: String) { }
             override fun onPlayerRebuild(newPlayer: Player) {}
             override fun onDanmakuSourceChanged(uri: android.net.Uri?) {}
             override fun onDanmakuConfigChanged(config: DanmakuConfig?) {}
@@ -282,15 +282,12 @@ class LivePlayerActivity : ComponentActivity() {
                 withContext(Dispatchers.IO) {
                     val result = LiveApi.getUrl(ch)
                     val real = result.realUrl?.takeIf { it.isNotBlank() } ?: ch.current ?: ""
-                    android.util.Log.i("DodoLiveTV", "realUrl=[$real] headers=${result.header}")
                     real to result.header
                 }
             } catch (e: Exception) {
-                android.util.Log.e("DodoLiveTV", "getUrl failed", e)
                 ch.current to emptyMap()
             }
             val spec = PlaySpec.from("tv-live/${ch.name}", url, headers, MediaMetadata.Builder().setTitle(ch.name).build()).checkUa()
-            android.util.Log.i("DodoLiveTV", "play url=[$url]")
             manager?.start(spec, Constant.TIMEOUT_PLAY, 0L)
         }
     }

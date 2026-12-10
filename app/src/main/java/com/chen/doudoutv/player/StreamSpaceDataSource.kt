@@ -345,7 +345,6 @@ internal class VideoCacheDataSource(
         val key = VideoCache.keyFor(url) ?: return null
         val bundle = pipeline.bundleOrNull() ?: return null
         val plan = runCatching { pipeline.probe.ensure(url) }.getOrElse {
-            Log.w("VideoCache", "流坐标探测失败，这条直链退回纯网络：${it.message}")
             VideoCache.exclude(url)
             return null
         }
@@ -362,10 +361,6 @@ internal class VideoCacheDataSource(
             return
         }
         // 同一集换了文件（重传 / 换清晰度），或者上次的前缀探错了 —— 错位的半截缓存比没缓存更糟
-        Log.w(
-            "VideoCache",
-            "缓存记的总长=$cachedLength 与本集流长=${plan.totalBytes - plan.prefixBytes} 不符，整条作废"
-        )
         runCatching { cache.removeResource(key) }
     }
 

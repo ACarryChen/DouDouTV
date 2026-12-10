@@ -42,10 +42,17 @@ object LiveSourcePrefs {
     }
 
     fun saveCurrent(ctx: Context, name: String, url: String) {
-        sp(ctx).edit()
+        val prefs = sp(ctx)
+        val old = prefs.getString(KEY_CURRENT, "") ?: ""
+        prefs.edit()
             .putString(KEY_CURRENT_NAME, name)
             .putString(KEY_CURRENT, url)
-            .apply()
+            .commit() // commit() 同步写盘：apply() 异步刷盘虽然内存可见，但某些厂商定制 SP 实现里
+                      // apply 的内存写也可能被延后——commit 彻底消除这个竞态，TV/手机都用同一份
+    }
+
+    fun currentNow(ctx: Context): LiveSource {
+        return current(ctx)
     }
 
     fun saveTvBoxLiveUrl(ctx: Context, url: String) {

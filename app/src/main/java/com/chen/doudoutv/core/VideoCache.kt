@@ -90,15 +90,9 @@ object VideoCache {
      * 主线程用 [cacheIfReady]。
      */
     fun cacheOrNull(): Cache? {
-        val context = appContext ?: run {
-            Log.w(TAG, "拿不到缓存实例：VideoCache 还没 init")
-            return null
-        }
+        val context = appContext ?: return null
         val tier = Prefs.videoCacheTier
-        if (tier.maxBytes <= 0L) {
-            Log.w(TAG, "拿不到缓存实例：容量档是关闭")
-            return null
-        }
+        if (tier.maxBytes <= 0L) return null
         synchronized(lock) {
             cache?.let { existing ->
                 // 档位没变直接用；变了但还有播放器在读就先用旧实例，下次开播再生新的
@@ -107,7 +101,7 @@ object VideoCache {
             releaseLocked()
             val created = runCatching {
                 SimpleCache(File(context.filesDir, DIR_NAME), LeastRecentlyUsedCacheEvictor(tier.maxBytes))
-            }.onFailure { Log.w(TAG, "视频缓存初始化失败：${it.message}") }.getOrNull()
+            }.getOrNull()
             cache = created
             cacheTierBytes = tier.maxBytes
             return created
@@ -132,7 +126,6 @@ object VideoCache {
     fun drop(key: String) {
         val target = cacheIfReady() ?: return
         runCatching { target.removeResource(key) }
-            .onFailure { Log.w(TAG, "清除缓存失败 key=$key：${it.message}") }
     }
 
     /**
@@ -145,25 +138,20 @@ object VideoCache {
         if (current != null && activeUsers.get() > 0) {
             runCatching {
                 current.keys.forEach { runCatching { current.removeResource(it) } }
-            }.onFailure { Log.w(TAG, "播放中清空失败：${it.message}") }
+            }
         } else {
             synchronized(lock) {
                 releaseLocked()
                 appContext?.let { runCatching { dir(it).deleteRecursively() } }
             }
         }
-        Log.w(TAG, "已清空视频缓存，释放 ${freed / 1048576}MB")
         return freed
     }
 
     /** 容量档变了：降档（含关闭）清空，升档只重建实例，旧字节继续可用 */
     fun applyTier(newMaxBytes: Long, previousMaxBytes: Long) {
         if (newMaxBytes == previousMaxBytes) return
-        if (activeUsers.get() > 0) {
-            // 播放中改档位极罕见（设置页和播放器不是一个界面），真碰到了就下次开播生效
-            Log.w(TAG, "有播放器在用缓存，新档位下次开播生效")
-            return
-        }
+        if (activeUsers.get() > 0) return
         if (newMaxBytes < previousMaxBytes) clearAll()
         else synchronized(lock) { releaseLocked() }
     }
@@ -173,7 +161,7 @@ object VideoCache {
 
     private fun releaseLocked() {
         val current = cache ?: return
-        runCatching { current.release() }.onFailure { Log.w(TAG, "释放缓存失败：${it.message}") }
+        runCatching { current.release() }
         cache = null
         cacheTierBytes = -1L
     }

@@ -96,7 +96,7 @@ class PhoneLivePlayerActivity : ComponentActivity() {
             override fun onTracksChanged() {}
             override fun onDecodeChanged() {}
             override fun onMediaOptionsChanged() {}
-            override fun onError(msg: String) { android.util.Log.e("DodoLive", "onError: $msg") }
+            override fun onError(msg: String) { }
             override fun onPlayerRebuild(newPlayer: Player) {}
             override fun onDanmakuSourceChanged(uri: android.net.Uri?) {}
             override fun onDanmakuConfigChanged(config: DanmakuConfig?) {}
@@ -166,7 +166,6 @@ class PhoneLivePlayerActivity : ComponentActivity() {
                     playChannel(ch)
                 }
                 .onFailure { err ->
-                    android.util.Log.e("DodoLive", "phone parse failed", err)
                     playUrl(sourceUrl, emptyMap())
                 }
         }
@@ -179,25 +178,19 @@ class PhoneLivePlayerActivity : ComponentActivity() {
                 val real = (result.realUrl?.takeIf { it.isNotBlank() }
                     ?: ch.current
                     ?: result.url?.v()?.takeIf { it.isNotBlank() }
-                    ?: ch.current).also {
-                    android.util.Log.i("DodoLive", "phone realUrl=[$it] headers=${result.header}")
-                }
+                    ?: ch.current)
                 real to result.header
             }
         } catch (e: Exception) {
-            android.util.Log.e("DodoLive", "phone getUrl failed", e)
             ch.current to emptyMap<String, String>()
         }
         playUrl(url, headers, ch.name)
     }
 
     private fun playUrl(url: String, headers: Map<String, String> = emptyMap(), title: String = "") {
-        android.util.Log.i("DodoLive", "phone play url=[$url]")
         runCatching {
             val spec = PlaySpec.from("phone-live/$title", url, headers, MediaMetadata.Builder().setTitle(title).build()).checkUa()
             manager?.start(spec, Constant.TIMEOUT_PLAY, 0L)
-        }.onFailure { e ->
-            android.util.Log.e("DodoLive", "phone manager.start failed", e)
         }
     }
 

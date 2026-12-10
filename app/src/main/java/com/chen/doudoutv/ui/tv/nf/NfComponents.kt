@@ -268,6 +268,19 @@ fun Modifier.nfFocusRoute(
             }
             return@onPreviewKeyEvent true
         }
+
+        // Left / Right：显式落点先同步试一次，成功才拦截；失败放行让默认几何搜索处理。
+        // 避免 Lazy 容器滚过、节点被回收时 requestFocus 永久失败但按键已被拦截 → 卡死。
+        // Up / Down：保持原异步 nfHandover（含 Lazy 滚动等待 + 180ms 补跳 + 降级搜索）。
+        if (direction == FocusDirection.Left || direction == FocusDirection.Right) {
+            if (tvMoveFocus(requested, direction = direction)) {
+                pendingHandover.value = scope.launch { nfHandover(requested, focusManager, direction) }
+                return@onPreviewKeyEvent true
+            } else {
+                // 显式落点 requestFocus 失败：放行给 Compose 默认几何搜索处理
+                return@onPreviewKeyEvent false
+            }
+        }
         pendingHandover.value = scope.launch { nfHandover(requested, focusManager, direction) }
         true
     }

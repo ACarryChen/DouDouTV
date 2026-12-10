@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -63,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -147,7 +149,16 @@ fun LiveScreen(
     val shell = LocalNfShell.current
     val chrome = remember(shell) { shell?.chrome }
 
-    var live by remember { mutableStateOf<com.fongmi.android.tv.bean.Live?>(null) }
+    // 【重要】FongMi 的 Live.equals() 只比较 name（Live.java:379-384），而 LiveRepository.parse
+    // 建的是 Live("Custom", url)，name 恒为 "Custom"：
+    //   · mutableStateOf 默认用结构相等策略 → 换源时 live = parsed 会被判定为「没变」而丢弃写入，
+    //     重组不触发，界面继续显示上一个源的频道（症状：切换源后还播旧的，必须重进页面才对）；
+    //   · remember(live) 的 key 同样走 equals → 缓存永不失效。
+    // 这里改用引用相等（referentialEqualityPolicy），并额外用 liveEpoch 做 remember 的 key，
+    // 保证「换源」永远能穿透到 UI。
+    var live by remember { mutableStateOf<com.fongmi.android.tv.bean.Live?>(null, referentialEqualityPolicy()) }
+    /** 每次解析出新 Live 自增：作为 remember 的 key，绕开 Live.equals 只比 name 的坑 */
+    var liveEpoch by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var sourceName by remember { mutableStateOf("") }
@@ -205,14 +216,13 @@ fun LiveScreen(
         }.getOrNull().orEmpty()
         val explicit = pageLives + customs.map { it.name to it.url }
 
-        // 上次选中：只要还落在「选择器完整清单」里就尊重（含 TVBox 自动提取项）。
-        // 原来只卡 explicitUrls（来源页 LIVE + 自定义），切到 TVBox 提取的直播源后
-        // saveCurrent 写进的 URL 不在其中，reloadTick 一触发就回退 explicit.firstOrNull()，
-        // 表现为「选了新源、转了个圈、播的还是原来那个」——只有退出重进才真正换源。
-        // explicit 仍只负责「首次无记忆时的默认源」：TVBox 提取地址失效率高，不抢默认。
+        // saveCurrent 由 LiveSourcePicker.onPick 在主线程同步写入 SharedPreferences，
+        // 到这里读取时已可见；直接信任用户的选择，不再额外做 pickerUrls 校验。
+        // 原来的校验逻辑依赖另一个 LaunchedEffect（key = showPicker, reloadTick）填充 pickerSources，
+        // 两个 LaunchedEffect 同以 reloadTick 为 key 时启动顺序不确定，pickerUrls 可能是空集导致
+        // remembered.url in pickerUrls 失败 → 回退 explicit.firstOrNull() → 看起来"换源没生效"。
         val remembered = LiveSourcePrefs.current(context)
-        val pickerUrls = pickerSources.map { it.url }.toHashSet()
-        val chosen = if (remembered.url.isNotBlank() && remembered.url in pickerUrls) {
+        val chosen = if (remembered.url.isNotBlank()) {
             remembered.name to remembered.url
         } else {
             explicit.firstOrNull() ?: tvAuto.firstOrNull()?.let { "TVBox 直播" to it }
@@ -233,14 +243,11 @@ fun LiveScreen(
         }
         if (parsed != null) {
             live = parsed; loading = false
-            // 换源即生效：频道结构整个换了，旧的 playingGroup/playingChannel 索引可能越界
-            // （currentCh 取到 null、频道栏高亮错位），而且不主动起播的话画面还停在旧流上 ——
-            // 用户看到的就是「转了个圈什么都没变，重进页面才换过来」。这里直接归零并起播首频道。
+            liveEpoch++
             val newGroups = parsed.groups.filter { it.channel.isNotEmpty() }
             playingGroup = 0; playingChannel = 0; browseGroup = 0
             elapsedSec = 0; playError = null
             if (reloadTick > 0 && newGroups.isNotEmpty()) {
-                // reloadTick=0 是首次进入：保持原有交互（进页面不自动拉流，等用户点频道）
                 val first = newGroups[0].channel[0]
                 buffering = true
                 session.play(first)
@@ -253,7 +260,9 @@ fun LiveScreen(
         }
     }
 
-    val groups = remember(live) { live?.groups?.filter { it.channel.isNotEmpty() } ?: emptyList() }
+    // key 用 liveEpoch（每次解析自增），不用 live 本身 —— Live.equals 只比 name（恒为 "Custom"），
+    // 用 live 当 key 会让缓存永不失效，换源后频道列表还停留在旧源的数据上。
+    val groups = remember(liveEpoch) { live?.groups?.filter { it.channel.isNotEmpty() } ?: emptyList() }
 
     // 已直播计时（playing 时每秒 +1，非 playing 自动停止）
     DisposableEffect(playing) {
@@ -551,24 +560,32 @@ private fun LiveMainSurface(
     // 用填充 + 内边距而不是手算高度：无外壳回退路径下没有 nav 让位，手算会平白少一截
     val panelBottom = 40.dp
 
-    // 动态高度：player + gap + 描述区 = 右侧栏总高 = screenH - top - panelBottom
-    // 描述区高度（wrap content 实测 ≈ 56dp）：两行文本（节目名 24sp + 状态行 12sp）+ 6dp 间距 + padding
+    // 播放器严格 16:9：playerW 是内容区固定 70%，playerH 按比例算。
+    // 外层 graphicsLayer 用 scaleX/scaleY 分别缩放，height 被 coerceAtLeast 撑远大于 16:9 时
+    // 会导致 scaleY ≫ scaleX、画面被纵向拉伸变形（非等比 matrix 变换）。
+    // 这里只封顶不保底：屏矮时才把 16:9 卡压到可用高度以内。
+    //
+    // 【可用高度用实际测量值，不用 screenH】流内装配时 NfScaffold 用 Spacer 让掉了顶栏
+    // (navHeight+2dp)，实际内容区比整屏矮一截；再按整屏高算 playerH，播放器会盖住
+    // 播放器下方的信息区。onSizeChanged 量到的才是真正能用的高度。
+    var availableH by remember { mutableStateOf(screenH) }
     val descriptionH = 56.dp
-    val panelTotalH = screenH - top - panelBottom
-    val playerH = (panelTotalH - gap - descriptionH).coerceAtLeast(playerW * 9f / 16f)
+    val panelTotalH = availableH - top - panelBottom
+    val playerH = (playerW * 9f / 16f).coerceAtMost(panelTotalH - gap - descriptionH)
 
     // ---------- 动画矩形（pixel） ----------
-    val fullPxLeft = 0f
-    val fullPxTop = 0f
-    val fullPxRight = with(density) { screenW.toPx() }
-    val fullPxBottom = with(density) { screenH.toPx() }
+    // 播放器容器的实际像素尺寸（不是整屏）：容器 fillMaxSize 但被 NfScaffold 让掉了顶栏，
+    // 高度 = availableH < screenH。graphicsLayer 的 scaleX/scaleY 分母必须用容器实际像素，
+    // 否则分母偏大 → scaleY 偏小 → 画面被纵向压缩变形（小屏最明显）。
+    val containerPxW = with(density) { screenW.toPx() }
+    val containerPxH = with(density) { availableH.toPx() }
 
     val smallPxLeft = with(density) { paddingX.toPx() }
     val smallPxTop = with(density) { top.toPx() }
     val smallPxRight = with(density) { (paddingX + playerW).toPx() }
     val smallPxBottom = with(density) { (top + playerH).toPx() }
 
-    val targetRect: Rect = if (fullscreen) Rect(fullPxLeft, fullPxTop, fullPxRight, fullPxBottom)
+    val targetRect: Rect = if (fullscreen) Rect(0f, 0f, containerPxW, containerPxH)
                             else Rect(smallPxLeft, smallPxTop, smallPxRight, smallPxBottom)
     // animateRectAsState 直接插值 pixel 值，graphicsLayer 直接用无需 density 转换
     // tween + LinearOutSlowInEasing：匀速缓出，GPU 可预调度
@@ -588,7 +605,13 @@ private fun LiveMainSurface(
     val currentCh = groups.getOrNull(playingGroup)?.channel?.getOrNull(playingChannel)
     val currentGroupName = groups.getOrNull(playingGroup)?.name ?: ""
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 量真实可用高度（已扣掉 NfScaffold 让出的顶栏），供 playerH 计算，
+            // 避免按整屏高算出过大的播放器把下方信息区挤出容器
+            .onSizeChanged { availableH = with(density) { it.height.toDp() } }
+    ) {
 
         // ========== 播放器共享容器 ==========
         // 核心优化：PlayerView 永远 fillMaxSize（全屏），surface 固定为全屏 buffer。
@@ -613,8 +636,10 @@ private fun LiveMainSurface(
                     translationY = animRect.top
                     val animW = animRect.right - animRect.left
                     val animH = animRect.bottom - animRect.top
-                    scaleX = animW / fullPxRight.toFloat()
-                    scaleY = animH / fullPxBottom.toFloat()
+                    // 分母用容器实际像素（containerPxW/H），不是整屏：容器已被顶栏让掉一截，
+                    // 用整屏做分母会算出偏小的 scale → 画面被压扁（纵向变形）
+                    scaleX = animW / containerPxW
+                    scaleY = animH / containerPxH
                     clip = true
                     shape = RoundedCornerShape(playerCorner)
                 }
@@ -925,8 +950,12 @@ private fun LiveMainSurface(
                     Spacer(Modifier.height(gap))
 
                     // 信息区三段式：节目名（Title）→ 播放状态（Body）→ 已直播时长（Meta）。
-                    // 直接嵌在 Column 里（不再独立 padding 定位），由 Column 自动推到正确位置。
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 【不要用 weight(1f)】流内装配时 NfScaffold 已让掉顶栏 navHeight+2dp，
+                    // 可用高度比整屏少一截；再按 weight 分剩余空间，一旦余量为负，
+                    // info 区高度直接被压成 0 → 播放器下方什么都看不见。
+                    // 设计图里信息区是紧跟播放器下方的固定高度块，wrap content 即可，
+                    // 顺带消除播放器与信息区之间的大片空白。
+                    Column(Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 currentCh?.name ?: "",
@@ -1165,9 +1194,20 @@ private fun LiveErrorOverlay(message: String) {
  */
 @Composable
 private fun LiveSkeleton(modifier: Modifier = Modifier) {
-    Box(modifier) {
+    // 实测可用高度（已扣掉 NfScaffold 让出的顶栏），首帧为 null 时回退整屏高
+    var skeletonAvailH by remember { mutableStateOf<Dp?>(null) }
+    val skelDensity = LocalDensity.current
+    Box(
+        modifier
+            // 与真实页一致：用实测可用高度（已扣掉 NfScaffold 让出的顶栏），
+            // 否则骨架屏的播放器高度和真实页对不上，切换瞬间会跳一下
+            .onSizeChanged { size ->
+                skeletonAvailH = with(skelDensity) { size.height.toDp() }
+            }
+    ) {
         val screenW = LocalConfiguration.current.screenWidthDp.dp
         val screenH = LocalConfiguration.current.screenHeightDp.dp
+        val availH = skeletonAvailH ?: screenH
         // 与 LiveMainSurface 完全相同的几何公式
         val paddingX = 40.dp
         val top = 10.dp
@@ -1178,8 +1218,8 @@ private fun LiveSkeleton(modifier: Modifier = Modifier) {
         val panelW = (avail * 0.30f).coerceAtLeast(0.dp)
         val panelBottom = 40.dp
         val descriptionH = 56.dp
-        val playerH = (screenH - top - panelBottom - gap - descriptionH)
-            .coerceAtLeast(playerW * (9f / 16f))
+        val playerH = (playerW * (9f / 16f))
+            .coerceAtMost(availH - top - panelBottom - gap - descriptionH)
 
         // 左：播放器矩形（与真实页 playerH 完全一致）
         ShimmerBox(

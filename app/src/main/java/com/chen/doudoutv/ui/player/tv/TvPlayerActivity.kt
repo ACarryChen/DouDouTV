@@ -498,16 +498,8 @@ class TvPlayerActivity : ComponentActivity() {
                     // 出错就别再转圈了，否则错误提示会压在转圈上，看着像还在加载
                     loading = false
                     val causeMsg = error.cause?.message
-                    // W 级 + 带上出错地址：这台电视 ROM 吞 D 级日志，播放失败时没有这行就只能靠猜
-                    Log.w(
-                        "TvPlayer",
-                        "播放失败 ${error.errorCodeName} " +
-                            "uri=${p.currentMediaItem?.localConfiguration?.uri.toString().take(160)} " +
-                            "cause=${error.cause?.javaClass?.name} msg=$causeMsg"
-                    )
                     if (isTailSourceError(p)) {
                         // 片尾的坏数据（网盘重传截断/补零）不当故障报：按看完交给连播
-                        Log.w("TvPlayer", "片尾容错命中 pos=${p.currentPosition} dur=${p.duration}")
                         if (endedEpisodeId != (current?.id ?: 0L)) {
                             endedEpisodeId = current?.id ?: 0L
                             saveProgress(force = true)
@@ -525,7 +517,6 @@ class TvPlayerActivity : ComponentActivity() {
                         deadStatusRetriedId != ep.id
                     ) {
                         deadStatusRetriedId = ep.id
-                        Log.w("TvPlayer", "死链重试：强制重新解析 mediaId=${ep.id} cause=$causeMsg")
                         play(ep, maxOf(p.currentPosition, positionMs), forceRefresh = true)
                         return
                     }
@@ -654,7 +645,6 @@ class TvPlayerActivity : ComponentActivity() {
 
         override fun onError(msg: String) {
             loading = false
-            Log.e("TvPlayer", "kernel error: $msg")
             val p = player
             // 片尾的坏数据不当故障报：按看完落盘，让连播接手（与 classic 路径同口径）
             if (p != null && isTailSourceError(p)) {
@@ -865,9 +855,6 @@ class TvPlayerActivity : ComponentActivity() {
         }.fold(
             onSuccess = { it },
             onFailure = {
-                // 解析失败只弹 toast 时，logcat 里看不到任何线索；
-                // 电视 ROM 吞 D 级日志，取证只能靠 W。
-                Log.w("TvPlayer", "云盘解析失败 mediaId=${item.id} playSource=${item.playSource}：${it.message}")
                 if (gen == playGeneration) toast = it.message ?: "云盘解析失败"
                 null
             }
@@ -1101,9 +1088,6 @@ class TvPlayerActivity : ComponentActivity() {
         // 用户可直接在同一行切换：关闭 → 字幕1 → 字幕2 …
         val textTracks = listOf(TvTrack("关闭字幕", C.TRACK_TYPE_TEXT, null, -1, textDisabled)) + texts
         trackOptions = audios + textTracks
-        // 一条 W 级证据：分清「片源真没内嵌字幕」还是「有轨没列出来」。
-        // 电视 ROM 吞 D 级日志，没这行就只能靠猜。
-        Log.w("TvPlayer", "轨道刷新 音轨=${audios.size} 字幕轨=${texts.size} 关闭字幕=${textDisabled}")
     }
 
     /** 应用字幕样式（背景透明度 + 字号），与手机端一致 */
@@ -1182,7 +1166,6 @@ class TvPlayerActivity : ComponentActivity() {
         val next = episodes[idx + 1]
         workScope.launch(Dispatchers.IO) {
             runCatching { repo.resolveTvBoxPlayUrl(next) }
-                .onFailure { Log.w("TvPlayer", "下一集预热失败 mediaId=${next.id}：${it.message}") }
         }
     }
 
@@ -1206,7 +1189,6 @@ class TvPlayerActivity : ComponentActivity() {
         workScope.launch(Dispatchers.IO) {
             for (ep in neighbors) {
                 runCatching { repo.resolveTvBoxPlayUrl(ep) }
-                    .onFailure { Log.w("TvPlayer", "相邻集预热失败 mediaId=${ep.id}：${it.message}") }
             }
         }
     }

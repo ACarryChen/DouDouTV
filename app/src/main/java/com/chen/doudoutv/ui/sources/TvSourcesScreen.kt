@@ -244,11 +244,12 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                         TvGroupHeader(title = "Emby", count = embys.size)
                     }
                     itemsIndexed(embys, key = { _, src -> "emby-${src.id}" }) { index, src ->
-                        // 每张卡 ↑ 都明确回到扫码维护按钮 —— 不穿越分组头导致方向感丢失；
+                        // 上方向完全交给 LazyVerticalGrid 原生几何搜索：TvGroupHeader 不可聚焦，
+                        // Emby 组首张按 ↑ 会自动跳到顶栏扫码维护按钮（正上方唯一可聚焦节点）；
+                        // 其余卡按 ↑ 回到上一行同列卡，不穿越分组头。
                         // Emby 组首张额外挂 firstCardFocus，让顶栏扫码维护按钮 ↓ 能显式路由到这里
                         val isFirstEmby = index == 0
-                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
-                            .then(if (isFirstEmby) Modifier.focusRequester(firstCardFocus) else Modifier)
+                        val extra = if (isFirstEmby) Modifier.focusRequester(firstCardFocus) else Modifier
                         TvSourceCard(
                             source = src,
                             width = cardWidth,
@@ -270,8 +271,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                     }
                     itemsIndexed(tvboxes, key = { _, src -> "tvbox-${src.id}" }) { index, src ->
                         val isFirstTvbox = index == 0 && embys.isEmpty()
-                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
-                            .then(if (isFirstTvbox) Modifier.focusRequester(firstCardFocus) else Modifier)
+                        val extra = if (isFirstTvbox) Modifier.focusRequester(firstCardFocus) else Modifier
                         TvSourceCard(
                             source = src,
                             width = cardWidth,
@@ -293,8 +293,7 @@ fun TvSourcesScreen(vm: LibraryViewModel) {
                     }
                     itemsIndexed(lives, key = { _, src -> "live-${src.id}" }) { index, src ->
                         val isFirstLive = index == 0 && embys.isEmpty() && tvboxes.isEmpty()
-                        val extra = Modifier.tvFocusRoute(up = pairButtonFocus)
-                            .then(if (isFirstLive) Modifier.focusRequester(firstCardFocus) else Modifier)
+                        val extra = if (isFirstLive) Modifier.focusRequester(firstCardFocus) else Modifier
                         TvSourceCard(
                             source = src,
                             width = cardWidth,

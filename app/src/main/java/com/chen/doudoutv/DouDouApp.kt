@@ -52,7 +52,6 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
-                Log.e("DouDouTvCrash", "uncaught on ${thread.name}", error)
                 val file = java.io.File(filesDir, "crash_last.txt")
                 file.writeText(
                     "time=${System.currentTimeMillis()}\nthread=${thread.name}\n" +
@@ -65,12 +64,6 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
         // 启动时判定刮削方案：总开关开启且令牌非空才走 TMDB，否则沿用原有方案。
         // 这里只做本地判断，不发网络请求，所以不会拖慢冷启动。
         val engine = ScrapeStrategy.refresh()
-        Log.i(
-            "DouDouTv",
-            "刮削方案：${engine.name} / ${ScrapeStrategy.describe()}" +
-                "（TMDB 开关${if (Prefs.tmdbEnabled) "开" else "关"}，" +
-                "令牌${if (Prefs.tmdbConfigured) "已填" else "未填"}）"
-        )
 
         // TMDB 海外 IP 池：GFW 污染了 DNS，只能直连 AWS Cloudfront 真实 IP，
         // 而 IP 池每周滚动。后台从 CheckTMDB 仓库拉最新 IP 覆盖旧值，

@@ -162,7 +162,6 @@ internal class VideoCacheFiller(
                 idleRounds = 0
             }
         } catch (t: Exception) {
-            Log.w(TAG, "预读退出：${t.javaClass.simpleName}")
         } finally {
             priorityTaskManager.remove(C.PRIORITY_DOWNLOAD)
             VideoCache.endUse()
@@ -209,7 +208,6 @@ internal class VideoCacheFiller(
             if (cancelled || session.stop || download.calls.isCancelled ||
                 e is PriorityTaskManager.PriorityTooLowException || Thread.currentThread().isInterrupted
             ) return null
-            Log.w(TAG, "预读下载失败 ${e.javaClass.simpleName} 已拉=${bytes / 1024}KB")
             return 0L
         } finally {
             // 优先级中断不是下载失败；close 在原线程提交半块，不跨线程操作 CacheDataSource。

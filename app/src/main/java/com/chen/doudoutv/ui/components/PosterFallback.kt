@@ -142,12 +142,6 @@ fun PosterArt(
         modifier = Modifier.fillMaxSize(),
         onState = { state ->
             if (state is AsyncImagePainter.State.Error) {
-                val error = state.result.throwable
-                Log.w(
-                    "DouDouImage",
-                    "load failed url=${active.redactedImageUrl()} " +
-                        "type=${error.javaClass.simpleName} msg=${error.message?.redactedImageUrl()}"
-                )
                 failedModels = failedModels + active
             }
         }

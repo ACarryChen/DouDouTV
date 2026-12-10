@@ -566,10 +566,8 @@ class MediaRepository(private val context: Context) {
             // 否则缓存窗口内同一个坏 id 会一直被判死
             val retried = refreshCloudShareUris(episode, client, siteKey, force = true)
             if (retried != null) {
-                Log.w("SpiderProxy", "云盘解析失败，已刷新分享令牌后重试：${e.message}")
                 client.resolvePlayUrl(siteKey, retried.playSource, retried.uri)
             } else {
-                Log.w("SpiderProxy", "云盘解析失败，刷新未生效，原地址重试一次：${e.message}")
                 client.resolvePlayUrl(siteKey, current.playSource, current.uri)
             }
         }
@@ -649,24 +647,9 @@ class MediaRepository(private val context: Context) {
             if (row.id == episode.id) freshUri = hit.url
         }
         if (unmatched.isNotEmpty()) {
-            Log.w(
-                "SpiderProxy",
-                "云盘分集对不上：db=${rows.size} src=${line.episodes.size} " +
-                    "未匹配=${unmatched.take(3)} 源名=${line.episodes.take(3).map { it.name }}"
-            )
         }
         if (updates.isNotEmpty()) {
             mediaDao.updateAll(updates)
-            // 打印当前集 id 换没换：换了还 404 就说明锅不在分享令牌上
-            val idNote = when {
-                freshUri == null -> "当前集未在返回列表"
-                freshUri == episode.uri -> "当前集 id 未变"
-                else -> "当前集 id 已换(${episode.uri.hashCode()}→${freshUri.hashCode()})"
-            }
-            Log.w(
-                "SpiderProxy",
-                "云盘分集 uri 已刷新：${episode.seriesKey}/${episode.playSource} 更新 ${updates.size} 条，$idNote"
-            )
         }
         return freshUri?.let { episode.copy(uri = it) }
     }
@@ -723,12 +706,6 @@ class MediaRepository(private val context: Context) {
         }
         for (target in targets) {
             mediaDao.saveFormat(target.id, info.resolution, info.hdr, info.codec, info.audio)
-            // W 级：电视 ROM 吞 D 级日志，画质回写是排障时要核对的事实
-            Log.w(
-                "FormatProbe",
-                "画质回写 ${target.title}：${info.resolution}/${info.hdr}/" +
-                    "${info.codec}/${info.audio}"
-            )
         }
     }
 
@@ -1444,11 +1421,9 @@ class MediaRepository(private val context: Context) {
         suspend fun flush(client: EmbyClient) {
             for ((itemId, ms) in progressMs) {
                 runCatching { client.updatePlaybackPosition(itemId, ms * 10_000L) }
-                    .onFailure { Log.w("EmbyReport", "进度回写失败：${it.message}") }
             }
             for (itemId in favoriteIds) {
                 runCatching { client.setFavorite(itemId, true) }
-                    .onFailure { Log.w("EmbyReport", "收藏回写失败：${it.message}") }
             }
         }
     }
@@ -1600,14 +1575,7 @@ class MediaRepository(private val context: Context) {
     suspend fun warmUpTvBoxSpider(sourceId: Long): Unit = withContext(Dispatchers.IO) {
         val source = runCatching { getSource(sourceId) }.getOrNull()
             ?.takeIf { it.enabled && it.kind == SourceKind.TVBOX } ?: return@withContext
-        val t0 = SystemClock.elapsedRealtime()
-        val result = runCatching { TvBoxClient(source.location, context).prepareSpider() }
-        val cost = SystemClock.elapsedRealtime() - t0
-        if (result.getOrDefault(false)) {
-            Log.w("SpiderLoader", "预热完成 ${source.name} 用时 ${cost}ms")
-        } else {
-            Log.w("SpiderLoader", "预热未就绪 ${source.name} 用时 ${cost}ms：${result.exceptionOrNull()?.message ?: "配置无 spider 字段"}")
-        }
+        TvBoxClient(source.location, context).prepareSpider()
     }
 
     /** 拉取 TVBox 配置里的站点（线路）列表，供首页线路切换 */
@@ -1820,10 +1788,7 @@ class MediaRepository(private val context: Context) {
     ): List<TvBoxClient.PlaySource> = withContext(Dispatchers.IO) {
         val (siteKey, vodId) = parseTvBoxKey(source.id, remoteId)
         val client = TvBoxClient(source.location, context)
-        val detail = probedDetails.remove(remoteId) ?: client.detail(vodId, siteKey) ?: run {
-            Log.e("MediaRepo", "loadTvBoxDetail：siteKey=$siteKey 详情拉取失败")
-            return@withContext emptyList()
-        }
+        val detail = probedDetails.remove(remoteId) ?: client.detail(vodId, siteKey) ?: return@withContext emptyList()
 
         val shell = mediaDao.byRemoteId(remoteId)
         val seriesKey = shell?.seriesKey?.takeIf { it.isNotBlank() } ?: remoteId
@@ -1952,14 +1917,11 @@ class MediaRepository(private val context: Context) {
             // 取不到就不建会话：这次观看时长不计，但不打断播放。
             val info = client.fetchPlaybackInfo(itemId)
             if (info == null) {
-                Log.w("EmbyReport", "起播未取到 PlaySessionId，跳过会话 item=$itemId")
                 return@runCatching false
             }
             embySessions[mediaId] = info
             client.reportPlaybackStart(itemId, positionMs * 10_000L, info.playSessionId, info.mediaSourceId)
             true
-        }.onFailure {
-            Log.w("EmbyReport", "起播上报失败：${it.message}")
         }.getOrDefault(false)
     }
 
@@ -1972,7 +1934,6 @@ class MediaRepository(private val context: Context) {
         runCatching {
             client.reportPlaybackProgress(itemId, positionMs * 10_000L, paused, info.playSessionId, info.mediaSourceId)
         }
-            .onFailure { Log.w("EmbyReport", "进度上报失败：${it.message}") }
     }
 
     /**
@@ -1992,7 +1953,6 @@ class MediaRepository(private val context: Context) {
         runCatching {
             client.reportPlaybackStopped(itemId, ticks, info?.playSessionId.orEmpty(), info?.mediaSourceId.orEmpty())
         }
-            .onFailure { Log.w("EmbyReport", "停播上报失败：${it.message}") }
         embySessions.remove(mediaId)
     }
 

@@ -1041,8 +1041,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             // 直播源不参与媒体同步（直播页直接消费地址），同步计数恒为 0
             SourceKind.LIVE -> 0
         }
-        // 取证锚点：同步条数只进界面状态、不落 logcat，排查「拉全没」时无据可查；这里补一行（不改逻辑）
-        Log.i("MediaSync", "${source.name} [$mode${if (force) "/强制" else ""}] 同步 $count 条")
         // 同步成功才记录时间戳：失败时不该把「最近同步」刷新成刚刚
         markSynced(source.id)
         // 题材清单跟着内容一起更新：分类页与首页的动态分类都要跟着这次同步走
