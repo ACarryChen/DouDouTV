@@ -84,20 +84,33 @@ class LivePlayerSession(
 
     /**
      * 解析频道真实地址并起播。
-     * 解析在 IO 线程执行，header 沿用 FongMi LiveApi 返回值（部分 PHP 动态源必需）。
+     *
+     * 两层超时保护：
+     *   1. LiveApi.getUrl 内部 Source.fetch 走 FongMi OkHttp.client(30s)，如果频道 URL
+     *      带 parse 参数（PHP 动态源）会真的发 HTTP 请求——这里 withTimeoutOrNull(5s)
+     *      提前兜底，超时就跳过解析直接用 channel.current 直链
+     *   2. m.start 的 TIMEOUT_PLAY=15s 保护 ExoPlayer 起播准备（setMediaItem→STATE_READY），
+     *      不保护 URL 解析本身。如果 URL 解析卡了 30s，PlayerManager 超时计时根本还没开始。
      */
     fun play(channel: Channel) {
         val m = manager ?: return
         val token = ++playToken
         prepareJob?.cancel()
         prepareJob = scope.launch {
+            // URL 解析层：5s 超时。
+            // 普通 IPTV http/https URL 不匹配任何 FongMi Extractor，Source.fetch 直接返回原 URL，
+            // 微秒级。但 PHP 动态源 / spider liveContent 产物会真发 HTTP 请求，走 OkHttp.client(30s)。
             val (url, headers) = try {
-                withContext(Dispatchers.IO) {
-                    val result = LiveApi.getUrl(channel)
-                    val real = result.realUrl?.takeIf { it.isNotBlank() }
-                        ?: channel.current.orEmpty()
-                    real to result.header
-                }
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val result = LiveApi.getUrl(channel)
+                            val real = result.realUrl?.takeIf { it.isNotBlank() }
+                                ?: channel.current.orEmpty()
+                            real to result.header
+                        }.getOrElse { channel.current.orEmpty() to emptyMap() }
+                    }
+                } ?: (channel.current.orEmpty() to emptyMap())
             } catch (e: Exception) {
                 channel.current.orEmpty() to emptyMap()
             }

@@ -422,9 +422,10 @@ fun NfShellNav(
                     belowFocusRequester = config?.below,
                     tabFocus = chrome::tabOf,
                     scopeFocus = chrome.scopeFocus,
-                    // 常驻顶栏服务所有页面：只有首页压在 Hero 上才钉白，
-                    // 分类/我的/搜索/设置回到页面底上的模式色（浅色=深字）
-                    onImage = current == NfTab.Home,
+                    // 常驻顶栏服务所有页面：首页压在 Hero 上才钉白；
+                    // 浅色下首页无来源时 HeroEmpty 是浅底，顶栏必须回黑字（钉白会糊）；
+                    // 其他页面回到页面底上的模式色（浅色=深字）。
+                    onImage = current == NfTab.Home && scope.sources.isNotEmpty(),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .onSizeChanged { shell.navHeight = with(density) { it.height.toDp() } }
@@ -601,7 +602,7 @@ fun NfScaffold(
                                 )
                             )
                     )
-                    navBar(Modifier.align(Alignment.TopCenter), true)
+                    navBar(Modifier.align(Alignment.TopCenter), scope.sources.isNotEmpty())
                 }
             }
         }

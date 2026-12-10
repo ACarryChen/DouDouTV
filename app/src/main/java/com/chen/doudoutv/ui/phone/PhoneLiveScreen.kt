@@ -1,4 +1,4 @@
-package com.chen.doudoutv.ui.phone
+﻿package com.chen.doudoutv.ui.phone
 
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -165,37 +165,25 @@ fun PhoneLiveScreen(
     }
 
     LaunchedEffect(reloadTick) {
-        // 已配置清单分两类（与 TV 端同构）：
-        // 显式 = 来源页录入(LIVE) + 自定义源，默认源只从这里选；
-        // 自动 = TVBox live 自动提取（失效地址常见，只作最后兜底，不抢默认）
+        // 只认用户亲手配的源：来源页 LIVE 来源 + 自定义源。
+        // TVBox 自动发现的直播源一律不用（质量不可控，之前还会卡住整个初始化链路）。
         val customs = LiveSourcePrefs.customSources(context)
         val pageLives = runCatching {
             withContext(Dispatchers.IO) { vm.liveSourceUrls() }
         }.getOrNull().orEmpty()
-        val tvAuto = runCatching {
-            withContext(Dispatchers.IO) { vm.tvBoxLiveUrls() }
-        }.getOrNull().orEmpty()
         val explicit = pageLives + customs.map { it.name to it.url }
         pageSources = pageLives.map { (n, u) -> LiveSourcePrefs.LiveSource(n, u) }
-        // 组装平铺选择列表（无分组）：与 TV 端数据源一致
+        // 组装平铺选择列表（无分组）：只列用户亲手配的源
         val pickerList = mutableListOf<LiveSourcePrefs.LiveSource>()
         pickerList += pageSources
         pickerList += customs
-        val tvEntries = runCatching {
-            withContext(Dispatchers.IO) { vm.tvBoxLiveEntries() }
-        }.getOrNull().orEmpty()
-        pickerList += tvEntries.map { (n, u) -> LiveSourcePrefs.LiveSource(n, u, fromTvBox = true) }
-        if (pickerList.isEmpty()) pickerList += LiveSourcePrefs.BUILTIN_SOURCES
         phonePickerSources = pickerList.distinctBy { it.url }
 
-        // 直接信任 saveCurrent 写入的值（主线程同步写 SharedPreferences，本块 IO 协程里读一定可见）。
-        // 不再额外做 pickerUrls 校验 —— pickerUrls 来自三个不同数据源，任何 normalize/trim 差异
-        // （来源页 source.location vs LiveSourcePrefs.url）都会让校验失败，表现为"切了源还是旧的"。
         val remembered = LiveSourcePrefs.current(context)
         val chosen = if (remembered.url.isNotBlank()) {
             remembered.name to remembered.url
         } else {
-            explicit.firstOrNull() ?: tvAuto.firstOrNull()?.let { "TVBox 直播" to it }
+            explicit.firstOrNull()
         }
 
         if (chosen == null) {
@@ -206,7 +194,7 @@ fun PhoneLiveScreen(
         sourceName = chosen.first; sourceUrl = chosen.second
         loading = true; error = null
         // 带超时解析：失效地址 OkHttp 要 30s 才超时，15s 没起来直接降级
-        val parsed = withTimeoutOrNull(15_000) {
+        val parsed = withTimeoutOrNull(8_000) {
             runCatching { LiveRepository.parse(chosen.second) }.getOrNull()
         }
         if (parsed != null) {

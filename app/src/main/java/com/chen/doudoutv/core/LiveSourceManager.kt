@@ -58,7 +58,6 @@ fun LiveSourceManagerDialog(
     extraSources: List<LiveSourcePrefs.LiveSource> = emptyList()
 ) {
     var current by remember { mutableStateOf(LiveSourcePrefs.current(context)) }
-    var tvBoxUrl by remember { mutableStateOf(LiveSourcePrefs.tvBoxLiveUrl(context)) }
     var customs by remember { mutableStateOf(LiveSourcePrefs.customSources(context)) }
     var showAdd by remember { mutableStateOf(false) }
 
@@ -140,24 +139,6 @@ fun LiveSourceManagerDialog(
                         }
                     }
 
-                    // TVBox 自动发现
-                    if (tvBoxUrl.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("TVBox 配置提供", color = AppColors.TextTertiary, fontSize = 11.sp, fontWeight = FontWeight(600), letterSpacing = 1.3.sp)
-                            SourceItemRow(
-                                name = "TVBox 直播",
-                                url = tvBoxUrl,
-                                selected = current.url == tvBoxUrl,
-                                tvBox = true,
-                                onClick = {
-                                    LiveSourcePrefs.saveCurrent(context, "TVBox 直播", tvBoxUrl)
-                                    current = LiveSourcePrefs.current(context)
-                                    onSourceChanged()
-                                }
-                            )
-                        }
-                    }
-
                     // 自定义源列表
                     if (customs.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,12 +157,7 @@ fun LiveSourceManagerDialog(
                                         LiveSourcePrefs.saveCustomSources(context, updated)
                                         customs = updated
                                         if (current.url == src.url) {
-                                            val fallback = LiveSourcePrefs.tvBoxLiveUrl(context)
-                                            if (fallback.isNotBlank()) {
-                                                LiveSourcePrefs.saveCurrent(context, "TVBox 直播", fallback)
-                                            } else {
-                                                LiveSourcePrefs.saveCurrent(context, "", "")
-                                            }
+                                            LiveSourcePrefs.saveCurrent(context, "", "")
                                             current = LiveSourcePrefs.current(context)
                                             onSourceChanged()
                                         }

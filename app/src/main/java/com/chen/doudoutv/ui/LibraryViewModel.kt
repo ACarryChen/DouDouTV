@@ -1,4 +1,4 @@
-package com.chen.doudoutv.ui
+﻿package com.chen.doudoutv.ui
 
 import android.app.Application
 import android.util.Log
@@ -981,6 +981,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 新增/编辑完成后自动同步该来源，解决“添加后首页无数据”。返回同步条数，-1 表示同步失败。 */
     private suspend fun syncAfterChange(source: SourceEntity, label: String, action: String): Int {
+        // LIVE 源不参与媒体同步（直播页直接消费地址），跳过 runSync 直接给出成功提示
+        if (source.kind == SourceKind.LIVE) {
+            message = "$action $label"
+            return 0
+        }
         scanning = true
         scanMessage = "正在同步 $label…"
         return try {

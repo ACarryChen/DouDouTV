@@ -1,4 +1,4 @@
-package com.chen.doudoutv.ui.tv.nf
+﻿package com.chen.doudoutv.ui.tv.nf
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -204,28 +204,19 @@ fun LiveScreen(
 
     // ---------- 直播源解析 ----------
     LaunchedEffect(reloadTick) {
-        // 已配置清单分两类：
-        // 显式 = 来源页录入(LIVE) + 自定义源（用户亲手配的，默认源只从这里选）
-        // 自动 = TVBox 配置 live 字段自动提取（失效地址常见，只作最后兜底，不抢默认）
+        // 只认用户亲手配的源：来源页 LIVE 来源 + 自定义源。
+        // TVBox 自动发现的直播源一律不用（质量不可控，之前还会卡住整个初始化链路）。
         val customs = LiveSourcePrefs.customSources(context)
         val pageLives = runCatching {
             withContext(Dispatchers.IO) { vm.liveSourceUrls() }
         }.getOrNull().orEmpty()
-        val tvAuto = runCatching {
-            withContext(Dispatchers.IO) { vm.tvBoxLiveUrls() }
-        }.getOrNull().orEmpty()
         val explicit = pageLives + customs.map { it.name to it.url }
 
-        // saveCurrent 由 LiveSourcePicker.onPick 在主线程同步写入 SharedPreferences，
-        // 到这里读取时已可见；直接信任用户的选择，不再额外做 pickerUrls 校验。
-        // 原来的校验逻辑依赖另一个 LaunchedEffect（key = showPicker, reloadTick）填充 pickerSources，
-        // 两个 LaunchedEffect 同以 reloadTick 为 key 时启动顺序不确定，pickerUrls 可能是空集导致
-        // remembered.url in pickerUrls 失败 → 回退 explicit.firstOrNull() → 看起来"换源没生效"。
         val remembered = LiveSourcePrefs.current(context)
         val chosen = if (remembered.url.isNotBlank()) {
             remembered.name to remembered.url
         } else {
-            explicit.firstOrNull() ?: tvAuto.firstOrNull()?.let { "TVBox 直播" to it }
+            explicit.firstOrNull()
         }
 
         if (chosen == null) {
@@ -238,7 +229,7 @@ fun LiveScreen(
         sourceUrl = chosen.second
         loading = true; error = null
         // 带超时解析：失效地址 OkHttp 要 30s 才超时，15s 没起来直接降级
-        val parsed = withTimeoutOrNull(15_000) {
+        val parsed = withTimeoutOrNull(8_000) {
             runCatching { LiveRepository.parse(chosen.second) }.getOrNull()
         }
         if (parsed != null) {
@@ -465,22 +456,14 @@ fun LiveScreen(
     // ---------- 直播源切换选择器（替代原配置管理弹窗：直接列源、点选即切） ----------
     LaunchedEffect(showPicker, reloadTick) {
         if (!showPicker) return@LaunchedEffect
-        // 第一步：先同步铺本地源（打开即有内容，不出现首帧空白）
-        pickerSources = (LiveSourcePrefs.customSources(context) + LiveSourcePrefs.BUILTIN_SOURCES)
-            .distinctBy { it.url }
-        // 第二步：补齐来源页 LIVE 与 TVBox live（lives 数组带真实名字，全部取出）
+        // 只列用户亲手配的源：自定义源 + 来源页 LIVE 来源。
+        // 不加 TVBox 自动发现、不加内置测试源。
         val list = mutableListOf<LiveSourcePrefs.LiveSource>()
         list += LiveSourcePrefs.customSources(context)
         val fromPage = runCatching {
             withContext(Dispatchers.IO) { vm.liveSourceUrls() }
         }.getOrNull().orEmpty()
         list += fromPage.map { (n, u) -> LiveSourcePrefs.LiveSource(n, u) }
-        val tvEntries = runCatching {
-            withContext(Dispatchers.IO) { vm.tvBoxLiveEntries() }
-        }.getOrNull().orEmpty()
-        list += tvEntries.map { (n, u) -> LiveSourcePrefs.LiveSource(n, u, fromTvBox = true) }
-        // 内置测试源只在「一个配置源都没有」时才露脸，避免污染用户已配置的线路列表
-        if (list.isEmpty()) list += LiveSourcePrefs.BUILTIN_SOURCES
         pickerSources = list.distinctBy { it.url }
     }
 

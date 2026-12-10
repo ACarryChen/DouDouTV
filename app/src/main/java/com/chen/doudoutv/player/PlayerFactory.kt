@@ -1,4 +1,4 @@
-package com.chen.doudoutv.player
+﻿package com.chen.doudoutv.player
 
 import android.content.Context
 import android.net.Uri
@@ -94,8 +94,8 @@ object PlayerFactory {
         // OkHttp 底层 —— DefaultHttpDataSource (HttpURLConnection) 在 MIUI/Xiaomi 上会静默丢弃
         // Cookie 等自定义 header，导致夸克/阿里云盘 CDN 返回 412 或空响应，播放器无限卡 BUFFERING。
         // OkHttpDataSource 直接透传所有 header，行为与 OkHttp 调用完全一致。
-        val connectTimeout = if (isTv) 15_000 else 10_000
-        val readTimeout = if (isTv) 60_000 else 45_000
+        val connectTimeout = if (isTv) 20_000 else 15_000
+        val readTimeout = if (isTv) 180_000 else 120_000
 
         // Range 请求改写逻辑：
         // ExoPlayer 的进度式播放（MP4/MKV/AVI...）在 seek 后会发开区间 Range（"bytes=X-"），
@@ -107,9 +107,34 @@ object PlayerFactory {
         // "bytes=0-32767" 会把几 MB 的分片截成 32KB，分片数据不完整 → 解析失败 / 丢帧，
         // 表现为播放器每 0.2~0.3 秒就「缓冲→就绪→播放→暂停」循环、进度条一顿一顿往前跳。
         //
-        // 块大小 32MB：每块结束都要重开一次请求（Media3 会报一次人为 EOF），块太小会让
-        // 这部分开销占比过高（8MB 时实测每 4 秒就空一下）。32MB 在 2MB/s 下约 16 秒一块。
-        val chunkSize = 32L * 1024 * 1024
+        // 动态块大小：ExoPlayer 探测请求先拿到 Content-Range/Content-Length 中的总长度，
+        // 记录到 urlTotalLength 后，后续每个 Range 请求都按文件大小决定块大小：
+        //   · ≤ 6GB：16MB 块（块小 → 单请求耗时短 → 不易触发 readTimeout）
+        //   · > 6GB：32MB 块（块大 → 请求数少 → 建连/HTTP 头开销占比低）
+        // 第一次 Range 请求到来时可能还没探测到总长度，保守用 16MB。
+        val urlTotalLength = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val LARGE_FILE_THRESHOLD = 6L * 1024 * 1024 * 1024L  // 6GB
+        val SMALL_CHUNK = 16L * 1024 * 1024   // 16MB
+        val LARGE_CHUNK = 32L * 1024 * 1024   // 32MB
+        fun resolveChunkSize(urlKey: String): Long {
+            val total = urlTotalLength[urlKey]
+            return when {
+                total == null -> SMALL_CHUNK
+                total > LARGE_FILE_THRESHOLD -> LARGE_CHUNK
+                else -> SMALL_CHUNK
+            }
+        }
+        // 从 200/206 响应中提取真实文件总长度：
+        //   · 206 Partial Content → Content-Range: bytes X-Y/Z 里的 Z
+        //   · 200 OK → Content-Length
+        fun extractTotalLength(response: okhttp3.Response): Long {
+            response.header("Content-Range")?.let { cr ->
+                val match = Regex("bytes \\d+-\\d+/(\\d+)").find(cr)
+                if (match != null) return match.groupValues[1].toLong()
+            }
+            val cl = response.body?.contentLength() ?: -1L
+            return if (cl > 0) cl else -1L
+        }
         // 每个播放器一份「防和谐」归一化器：记录哪些直链带伪装前缀、真实容器是什么。
         // 按完整 URL 记录：同一次播放里的签名参数不变，映射生命周期刚好覆盖一次播放。
         val normalizer = PlaybackNormalizer()
@@ -156,6 +181,8 @@ object PlayerFactory {
         val client = OkHttpClient.Builder()
             .connectTimeout(connectTimeout.toLong(), TimeUnit.MILLISECONDS)
             .readTimeout(readTimeout.toLong(), TimeUnit.MILLISECONDS)
+            .writeTimeout(30_000L, TimeUnit.MILLISECONDS)
+            .callTimeout((if (isTv) 300_000 else 240_000).toLong(), TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             // 显式连接池：保持 5 个空闲连接 5 分钟，Range 请求可复用 keep-alive 连接
@@ -175,7 +202,7 @@ object PlayerFactory {
                 // 已知带伪装头：请求坐标整体右移前缀字节数
                 normalizer.planOf(urlKey)?.takeIf { it.shifted }?.let { plan ->
                     val shifted = freshConnectionPerChunk(
-                        normalizer.shiftRange(original, plan.prefixBytes, chunkSize),
+                        normalizer.shiftRange(original, plan.prefixBytes, resolveChunkSize(urlKey)),
                         urlKey
                     )
                     val shiftedResponse = chain.proceed(shifted)
@@ -188,7 +215,7 @@ object PlayerFactory {
                     // 有 start 无 end（"bytes=X-"）→ 32MB 固定块，避免读到 EOF 拖住连接
                     val start = OPEN_RANGE_REGEX.find(rangeHeader!!)!!.groupValues[1].toLong()
                     freshConnectionPerChunk(
-                        original.newBuilder().header("Range", "bytes=$start-${start + chunkSize - 1}").build(),
+                        original.newBuilder().header("Range", "bytes=$start-${start + resolveChunkSize(urlKey) - 1}").build(),
                         urlKey
                     )
                 } else {
@@ -196,6 +223,11 @@ object PlayerFactory {
                     original
                 }
                 var response = chain.proceed(request)
+                // --- 探测阶段：记录文件总长度供后续 Range 请求动态决定 chunkSize ---
+                // ExoPlayer ProgressiveMediaSource 正式发 Range 前会先发 HEAD 或
+                // GET bytes=0-0 探测元信息，这步拿到的 Content-Range/Content-Length
+                // 就是真实文件总大小，存到 urlTotalLength 后所有后续 Range 请求都能用。
+                extractTotalLength(response).takeIf { it > 0 }?.let { urlTotalLength[urlKey] = it }
                 val code = response.code
                 val cl = response.body?.contentLength() ?: -1L
 
@@ -239,7 +271,7 @@ object PlayerFactory {
                         response.close()
                         val prefix = plan?.prefixBytes ?: 0L
                         val retryChunk =
-                            if (plan?.container == PlaybackNormalizer.Container.MATROSKA) chunkSize else null
+                            if (plan?.container == PlaybackNormalizer.Container.MATROSKA) resolveChunkSize(urlKey) else null
                         // 这条直链之后被 CDN 按连接累计限速，每个分块都换新连接
                         rotateConnection.add(urlKey)
                         val retry = freshConnectionPerChunk(
@@ -293,10 +325,10 @@ object PlayerFactory {
         // 走不走缓存只看一条判据：这条 URL 有没有被登记过。Emby 直链、m3u8 分片、
         // 容量档关闭时都查不到 key，这里给出的仍然是裸 OkHttpDataSource，取数路径一字节不变。
         val priorityTaskManager = PriorityTaskManager()
-        val pipeline = CloudCachePipeline(client, headers, normalizer, httpFactory, chunkSize, priorityTaskManager)
+        val pipeline = CloudCachePipeline(client, headers, normalizer, httpFactory, SMALL_CHUNK, priorityTaskManager)
         val playerBusy = AtomicBoolean(true)
         val playingUrl = AtomicReference<String?>()
-        val filler = VideoCacheFiller(pipeline, chunkSize, priorityTaskManager) { playerBusy.get() }
+        val filler = VideoCacheFiller(pipeline, SMALL_CHUNK, priorityTaskManager) { playerBusy.get() }
         val dataSourceFactory = VideoCacheDataSource.Factory(
             pipeline,
             httpFactory,
