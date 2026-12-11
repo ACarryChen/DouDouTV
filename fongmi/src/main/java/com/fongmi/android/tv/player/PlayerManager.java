@@ -2,6 +2,7 @@ package com.fongmi.android.tv.player;
 
 import android.net.Uri;
 import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -659,6 +660,14 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlaybackStateChanged(int state) {
+            String stateName = switch(state) {
+                case Player.STATE_IDLE -> "IDLE";
+                case Player.STATE_BUFFERING -> "BUFFERING";
+                case Player.STATE_READY -> "READY";
+                case Player.STATE_ENDED -> "ENDED";
+                default -> "UNKNOWN(" + state + ")";
+            };
+            Log.i("LiveDebug", "[LiveDebug] onPlaybackStateChanged → " + stateName);
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) App.removeCallbacks(runnable);
             if (state == Player.STATE_READY) startPreloadIfReady();
         }

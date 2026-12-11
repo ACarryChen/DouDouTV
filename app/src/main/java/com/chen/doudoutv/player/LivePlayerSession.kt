@@ -1,6 +1,7 @@
 package com.chen.doudoutv.player
 
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -95,6 +96,7 @@ class LivePlayerSession(
     fun play(channel: Channel) {
         val m = manager ?: return
         val token = ++playToken
+        Log.i("LiveDebug", "[${System.currentTimeMillis()}] play() called ch=${channel.name} url=${channel.current}")
         prepareJob?.cancel()
         prepareJob = scope.launch {
             // URL 解析层：5s 超时。
@@ -119,12 +121,14 @@ class LivePlayerSession(
                 onPlayError("未解析到可播放地址")
                 return@launch
             }
+            Log.i("LiveDebug", "[${System.currentTimeMillis()}] url resolved → ${url.take(120)}")
             val spec = PlaySpec.from(
                 "live/${channel.name}",
                 url,
                 headers,
                 MediaMetadata.Builder().setTitle(channel.name).build()
             ).checkUa()
+            Log.i("LiveDebug", "[${System.currentTimeMillis()}] m.start() called TIMEOUT_PLAY=${Constant.TIMEOUT_PLAY}")
             m.start(spec, Constant.TIMEOUT_PLAY, 0L)
         }
     }

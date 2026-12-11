@@ -268,10 +268,14 @@ class TvPlayerActivity : ComponentActivity() {
     // ---------- 跳过片尾 ----------
 
     /**
-     * 剧集片尾提前量（毫秒）：距结尾剩这么多就开始顶部倒计时提示，数到 0 切下一集。
+     * 剧集片尾绝对位置（毫秒）：用户点击"设置片尾"时的当前播放位置。
+     * 播到距此位置剩 5 秒时开始顶部倒计时提示，播到此位置自动切下一集。
      * 0=未配置。按 seriesKey 存 player_prefs（片头走剧集壳行，片尾只在播放器里用，不进库）。
      */
-    private var outroSkipMs = 0L
+    private var outroPositionMs = 0L
+
+    /** 固定提前量：距片尾绝对位置剩 5 秒开始倒计时 */
+    private val outroLeadMs = 5_000L
 
     /** 正在倒计时片尾的分集 id（-1=没有）；用户往回拖出片尾窗口时撤销 */
     private var outroCountdownId = -1L
@@ -282,7 +286,7 @@ class TvPlayerActivity : ComponentActivity() {
     /** 「跳过片头|片尾」按钮弹出的两行设置选择框显隐（上设置片头、下设置片尾） */
     private var showSkipChooser by mutableStateOf(false)
 
-    /** 已配置片尾时的确认小面板显隐（改为当前剩余 / 清除 / 取消） */
+    /** 已配置片尾时的确认小面板显隐（重置 / 清除 / 取消） */
     private var showOutroConfirm by mutableStateOf(false)
 
     /** PlayerView 引用：用于设置字幕样式 */
@@ -367,23 +371,23 @@ class TvPlayerActivity : ComponentActivity() {
                             positionMs = jump
                             toast = "已跳过片头"
                         }
-                        // 跳过片尾：进入片尾窗口先在播放器上方倒计时提示
-                        // （与「已跳过片头」同一位置），数到 0 切下一集；每集只切一次。
-                        val outro = outroSkipMs
-                        if (outro > 0L && Prefs.skipIntroEnabled && durationMs > 0L && isPlaying) {
+                        // 跳过片尾：用户设的是绝对时间点 outroPositionMs，
+                        // 播到 outroPositionMs - 5s 开始顶部倒计时提示，播到 outroPositionMs 切下一集；每集只切一次。
+                        val outroPos = outroPositionMs
+                        if (outroPos > 0L && Prefs.skipIntroEnabled && durationMs > 0L && isPlaying) {
                             val idx = currentEpisodeIndex()
-                            // 只有存在下一集才倒计时：末集留给播完自动提示，不弹无意义的倒数
                             if (idx >= 0 && idx < episodes.size - 1) {
-                                val remain = durationMs - positionMs
+                                val leadStart = outroPos - outroLeadMs
                                 when {
-                                    remain > outro -> if (outroCountdownId == cur.id) {
+                                    positionMs < leadStart -> if (outroCountdownId == cur.id) {
                                         // 用户往回拖出了片尾窗口：撤销倒计时提示
                                         outroCountdownId = -1L
                                         if (toast?.startsWith("即将跳过片尾") == true) toast = null
                                     }
-                                    remain > 0L -> {
+                                    positionMs < outroPos -> {
                                         outroCountdownId = cur.id
-                                        toast = "即将跳过片尾 ${(remain + 999) / 1000}秒"
+                                        val remainToPos = outroPos - positionMs
+                                        toast = "即将跳过片尾 ${(remainToPos + 999) / 1000}秒"
                                     }
                                     else -> if (outroCountdownId == cur.id && outroFiredId != cur.id) {
                                         outroFiredId = cur.id
@@ -861,22 +865,22 @@ class TvPlayerActivity : ComponentActivity() {
         )
     }
 
-    /** 读剧集壳行的手动片头配置 + player_prefs 里的片尾提前量；同剧切集命中缓存直接复用 */
+    /** 读剧集壳行的手动片头配置 + player_prefs 里的片尾绝对位置；同剧切集命中缓存直接复用 */
     private suspend fun loadIntroConfig(seriesKey: String) {
         if (seriesKey.isBlank()) {
             introSkipMs = 0L
-            outroSkipMs = 0L
+            outroPositionMs = 0L
             introLoadedKey = null
             return
         }
         if (introLoadedKey == seriesKey) return
         introSkipMs = runCatching { repo.shellOf(seriesKey)?.introSkipMs ?: 0L }.getOrDefault(0L)
-        outroSkipMs = prefs?.getLong(outroKey(seriesKey), 0L) ?: 0L
+        outroPositionMs = prefs?.getLong(outroKey(seriesKey), 0L) ?: 0L
         introLoadedKey = seriesKey
     }
 
     /** 片尾配置在 player_prefs 里的键：按 seriesKey 存，全剧生效 */
-    private fun outroKey(seriesKey: String) = "outro_skip_$seriesKey"
+    private fun outroKey(seriesKey: String) = "outro_pos_$seriesKey"
 
     /** 「设片头」点击：未配置 → 写当前播放位置（>10 分钟拒绝）；已配置 → 弹确认小面板 */
     private fun onIntroClick() {
@@ -921,41 +925,27 @@ class TvPlayerActivity : ComponentActivity() {
     }
 
     /**
-     * 设置片尾：
-     * · 已配置 → 确认小面板（改为当前剩余 / 清除 / 取消）；
-     * · 未配置 → 把「当前位置到结尾」的剩余时长记为片尾提前量
-     *   （剩超过 10 分钟拒绝 —— 还没播到片尾；剩不到 3 秒拒绝 —— 没法看清倒计时）。
+     * 设置片尾：存当前播放位置为片尾绝对时间点。
+     * · 未配置 → 直接存当前位置；
+     * · 已配置 → 弹确认小面板（改为当前位置 / 清除 / 取消）。
      */
     private fun onOutroOption() {
         val cur = current ?: return
         if (cur.kind != com.chen.doudoutv.data.model.MediaKind.EPISODE || cur.seriesKey.isBlank()) return
-        if (outroSkipMs > 0L) {
+        if (outroPositionMs > 0L) {
             showOutroConfirm = true
             return
         }
-        val dur = durationMs
-        if (dur <= 0L) {
-            toast = "等拿到视频总时长后再设置"
-            return
-        }
-        val remain = dur - positionMs
-        if (remain > 600_000L) {
-            toast = "片尾位置超过 10 分钟，请播到片尾附近再设置"
-            return
-        }
-        if (remain < 3_000L) {
-            toast = "离结尾太近，往回退几秒再设置"
-            return
-        }
-        saveOutroSkip(cur.seriesKey, remain)
+        saveOutroPosition(cur.seriesKey, positionMs)
     }
 
-    /** 写片尾提前量到 player_prefs（0=清除），同步落盘后刷新按钮文案 */
-    private fun saveOutroSkip(seriesKey: String, ms: Long) {
+    /** 写片尾绝对时间点到 player_prefs（0=清除），同步落盘后刷新按钮文案 */
+    private fun saveOutroPosition(seriesKey: String, posMs: Long) {
         if (seriesKey.isBlank()) return
-        prefs?.edit()?.putLong(outroKey(seriesKey), ms)?.apply()
-        outroSkipMs = ms
-        toast = if (ms > 0L) "已设置跳过片尾 ${fmtIntroMs(ms)}（全剧生效）" else "已清除片尾设置"
+        val safePos = if (posMs > 0L && posMs <= durationMs) posMs else 0L
+        prefs?.edit()?.putLong(outroKey(seriesKey), safePos)?.apply()
+        outroPositionMs = safePos
+        toast = if (safePos > 0L) "已设置片尾 ${fmtIntroMs(safePos)}（全剧生效）" else "已清除片尾设置"
     }
 
     /**
@@ -1544,7 +1534,7 @@ class TvPlayerActivity : ComponentActivity() {
                                 it.seriesKey.isNotBlank()
                         } == true),
                     introMs = introSkipMs,
-                    outroMs = outroSkipMs,
+                    outroMs = outroPositionMs,
                     decodeLabel = decodeLabel(),
                     onSkipClick = { onSkipClick() },
                     // 一级按钮：按确定展开/收起它的二级选项（同一个按钮再按一次收起）
@@ -1633,21 +1623,19 @@ class TvPlayerActivity : ComponentActivity() {
                 )
             }
 
-            // 「设片尾」已配置时的确认小面板：改为当前剩余 / 清除 / 取消
+            // 「设片尾」已配置时的确认小面板：改为当前位置 / 清除 / 取消
             if (showOutroConfirm) {
                 TvOutroConfirmDialog(
-                    outroMs = outroSkipMs,
-                    remainMs = (durationMs - positionMs).coerceAtLeast(0L),
+                    outroMs = outroPositionMs,
                     onDismiss = { showOutroConfirm = false },
-                    onUseCurrent = {
+                    onSetCurrent = {
                         showOutroConfirm = false
-                        val remain = durationMs - positionMs
-                        if (remain > 0L) saveOutroSkip(current?.seriesKey ?: "", remain)
+                        saveOutroPosition(current?.seriesKey ?: "", positionMs)
                         tick++
                     },
                     onClear = {
                         showOutroConfirm = false
-                        saveOutroSkip(current?.seriesKey ?: "", 0L)
+                        saveOutroPosition(current?.seriesKey ?: "", 0L)
                         tick++
                     }
                 )
@@ -2147,15 +2135,15 @@ private fun TvSkipSettingDialog(
 }
 
 /**
- * 「跳过片尾」确认小面板（遥控器焦点）：改为当前剩余 / 清除 / 取消。
- * 只在已配置时由设置选择框的「设置片尾」弹出。
+ * 「跳过片尾」确认小面板（遥控器焦点）。
+ * 用户已配置片尾绝对位置后再点"设置片尾"会弹此面板：
+ * 改为当前位置 / 清除 / 取消。
  */
 @Composable
 private fun TvOutroConfirmDialog(
     outroMs: Long,
-    remainMs: Long,
     onDismiss: () -> Unit,
-    onUseCurrent: () -> Unit,
+    onSetCurrent: () -> Unit,
     onClear: () -> Unit
 ) {
     val first = remember { FocusRequester() }
@@ -2181,10 +2169,10 @@ private fun TvOutroConfirmDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvChip(
-                        text = if (remainMs > 0L) "改为当前剩余 ${fmtIntroMs(remainMs)}" else "改为当前位置",
+                        text = "改为当前位置",
                         selected = false,
                         modifier = Modifier.focusRequester(first),
-                        onClick = onUseCurrent
+                        onClick = onSetCurrent
                     )
                     TvChip(text = "清除", selected = false, onClick = onClear)
                     TvChip(text = "取消", selected = false, onClick = onDismiss)

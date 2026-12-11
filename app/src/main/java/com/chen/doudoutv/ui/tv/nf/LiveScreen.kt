@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -101,6 +102,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.chen.doudoutv.core.LiveSourcePrefs
@@ -574,13 +578,15 @@ private fun LiveMainSurface(
     // tween + LinearOutSlowInEasing：匀速缓出，GPU 可预调度
     val animRect by animateRectAsState(
         targetValue = targetRect,
-        animationSpec = tween(260, easing = LinearOutSlowInEasing),
+        animationSpec = tween(180, easing = LinearOutSlowInEasing),
         label = "player_rect"
     )
-    // 圆角与 Rect 动画同 tween(260)，保证形状变化和矩形缩放完全同步
+    // 圆角不做插值，snap 直接跳目标值。连续变化的 RoundedCornerShape 会每帧重建
+    // RenderNode outline，低性能 GPU（海信 E5N 等）扛不住。Rect 缩放本身已经是平滑动画，
+    // 圆角在起止点切换一次就够了，视觉差异可忽略。
     val playerCorner by animateDpAsState(
         targetValue = if (fullscreen) 0.dp else 20.dp,
-        animationSpec = tween(260, easing = LinearOutSlowInEasing),
+        animationSpec = snap(),
         label = "player_corner"
     )
 
@@ -636,11 +642,16 @@ private fun LiveMainSurface(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     PlayerView(ctx).apply {
-                        this.player = exoPlayer
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        // 反射把内部 SurfaceView 换成 TextureView。PlayerView 没有公开 API 切 surface 类型
+                        // （SURFACE_TYPE_TEXTURE_VIEW=2 是 private 常量），这里手动替换 contentFrame 里的
+                        // SurfaceView + 更新 surfaceView 字段。必须在 setPlayer 之前完成，否则 player 绑的
+                        // 还是旧 SurfaceView 的 surface，graphicsLayer 的 GPU matrix 变换就白做了。
+                        swapSurfaceToTextureView()
+                        this.player = exoPlayer
                     }
                 },
                 // TV 端只有这一个 PlayerView，没有第二个抢 surface，player 引用不变时无需重绑
@@ -1005,7 +1016,8 @@ private fun LiveMainSurface(
                     onToggleDrawer = onToggleDrawer,
                     collapsible = false,
                     drawerOpen = false,
-                    playingFocusTick = playingFocusTick
+                    playingFocusTick = playingFocusTick,
+                    fsRequester = fsRequester
                 )
             }
         }
@@ -1039,7 +1051,8 @@ private fun LiveMainSurface(
                 onToggleDrawer = onToggleDrawer,
                 collapsible = true,
                 drawerOpen = true,
-                playingFocusTick = playingFocusTick
+                playingFocusTick = playingFocusTick,
+                fsRequester = FocusRequester.Cancel  // 全屏浮层左侧是播放器画面，按 ← 拦一下不动
             )
         }
     }
@@ -1287,7 +1300,9 @@ private fun ChannelPanel(
     collapsible: Boolean,
     drawerOpen: Boolean,
     /** 退出全屏时自增：小屏下把焦点与滚动位置送到正在播放的那一条 */
-    playingFocusTick: Int
+    playingFocusTick: Int,
+    /** 左侧跳转目标：ChannelPanel 内部所有可聚焦节点按 ← 统一跳到全屏按钮 */
+    fsRequester: FocusRequester
 ) {
     // 面板本体只做纯内容 + 背景/圆角；位置和尺寸由调用方控制。
     // 小窗态：40% 半透明主题色 + 圆角描边，透出外壳光晕背景，替代原先的实心浅色块；
@@ -1325,6 +1340,7 @@ private fun ChannelPanel(
                         .border(1.dp, if (srcFocused) Color.Transparent else AppColors.Hairline, Radius.Md)
                         .tvFocusRing(srcFocused, 12.dp)
                         .clickable(indication = null, interactionSource = srcInteraction) { onOpenSourceDialog() }
+                        .focusProperties { left = fsRequester }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1405,6 +1421,7 @@ private fun ChannelPanel(
                             )
                             .tvFocusRing(focused, 12.dp)
                             .clickable(indication = null, interactionSource = interaction) { onBrowseGroup(idx) }
+                            .focusProperties { left = fsRequester }
                             .padding(horizontal = 11.dp, vertical = 5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1475,6 +1492,7 @@ private fun ChannelPanel(
                             channel = ch,
                             playing = playing,
                             requester = requester,
+                            leftRequester = fsRequester,
                             onClick = { onSelect(safeBrowse, idx) }
                         )
                     }
@@ -1482,6 +1500,56 @@ private fun ChannelPanel(
             }
         }
     }
+}
+
+/**
+ * PlayerView 没有公开 API 切换 SurfaceView ↔ TextureView（SURFACE_TYPE_TEXTURE_VIEW 是 private 常量=2）。
+ * 这里通过反射替换 PlayerView 内部的 surfaceView 字段和 contentFrame 里的 View。
+ *
+ * 为什么要换 TextureView？SurfaceView 的 Surface 独立于 View 树，graphicsLayer 的 scale/translate/clip
+ * 变换对它完全无效，系统必须做 SurfaceFlinger + RenderThread 双层合成。TextureView 在 View 树内，
+ * graphicsLayer 的 GPU matrix 变换能直接生效，纯 matrix 运算 <1ms，是低性能设备上大小屏切换卡顿的根因修复。
+ *
+ * 焦点安全：TextureView/SurfaceView 默认都是 clickable=false、focusable=false，在 Compose 焦点系统里
+ * AndroidView 整体是黑盒，内部 View 不参与 Compose 焦点链。下面显式 setClickable(false) + setOnClickListener
+ * 跟 PlayerView 构造函数 (L513-514) 保持一致，防止 media3 未来版本改默认值。
+ */
+private fun PlayerView.swapSurfaceToTextureView() {
+    try {
+        val surfaceViewField = PlayerView::class.java.getDeclaredField("surfaceView")
+        surfaceViewField.isAccessible = true
+        val currentSurfaceView = surfaceViewField.get(this) as? View ?: return
+
+        if (currentSurfaceView is TextureView) return
+
+        val contentFrameField = PlayerView::class.java.getDeclaredField("contentFrame")
+        contentFrameField.isAccessible = true
+        val contentFrame = contentFrameField.get(this) as? ViewGroup ?: return
+
+        // 创建 TextureView，显式对齐 PlayerView 构造函数的三项设置：
+        // setLayoutParams / setOnClickListener(componentListener) / setClickable(false)
+        val componentListenerField = PlayerView::class.java.getDeclaredField("componentListener")
+        componentListenerField.isAccessible = true
+        val componentListener = componentListenerField.get(this) as? android.view.View.OnClickListener
+
+        val textureView = TextureView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            componentListener?.let { setOnClickListener(it) }
+            setClickable(false)
+        }
+
+        contentFrame.removeView(currentSurfaceView)
+        contentFrame.addView(textureView, 0)
+        surfaceViewField.set(this, textureView)
+
+        val surfaceTypeField = PlayerView::class.java.getDeclaredField("surfaceType")
+        surfaceTypeField.isAccessible = true
+        surfaceTypeField.setInt(this, 2) // SURFACE_TYPE_TEXTURE_VIEW
+
+    } catch (_: Exception) { /* 反射失败降级为 SurfaceView，不影响功能 */ }
 }
 
 /**
@@ -1657,6 +1725,7 @@ private fun ChannelRow(
     channel: com.fongmi.android.tv.bean.Channel,
     playing: Boolean,
     requester: FocusRequester?,
+    leftRequester: FocusRequester,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1683,6 +1752,7 @@ private fun ChannelRow(
             .tvFocusRing(focused, 12.dp)
             .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
             .clickable(indication = null, interactionSource = interaction) { onClick() }
+            .focusProperties { left = leftRequester }
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart
     ) {
