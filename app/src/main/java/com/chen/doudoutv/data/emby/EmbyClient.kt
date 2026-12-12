@@ -1,6 +1,7 @@
 package com.chen.doudoutv.data.emby
 
 import android.net.Uri
+import android.util.Log
 import com.chen.doudoutv.core.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -176,13 +177,35 @@ class EmbyClient(
         "MediaBrowser Client=\"DouDouTV\", Device=\"Android\", DeviceId=\"${Prefs.embyDeviceId}\", " +
             "Version=\"1.0.0\", Token=\"$token\""
 
-    private fun execute(request: Request): Response =
-        try {
-            secureHttp.newCall(request).execute()
+    private fun execute(request: Request): Response {
+        val t0 = System.currentTimeMillis()
+        val method = request.method
+        val url = request.url.toString().replace(Regex("(api_key=)[^&]+")) { "${it.groupValues[1]}***" }
+        return try {
+            val resp = secureHttp.newCall(request).execute()
+            val dt = System.currentTimeMillis() - t0
+            val bodySize = resp.body?.contentLength() ?: -1
+            Log.i(TAG, "$method $url → HTTP ${resp.code} ${resp.message} +${dt}ms body=${bodySize}")
+            resp
         } catch (e: SSLException) {
-            // 自签名证书：正式校验失败后降级重试一次
-            insecureHttp.newCall(request).execute()
+            val dt = System.currentTimeMillis() - t0
+            Log.w(TAG, "$method $url → SSL 证书校验失败，降级重试 +${dt}ms err=${e.message}")
+            try {
+                val resp = insecureHttp.newCall(request).execute()
+                val dt2 = System.currentTimeMillis() - t0
+                val bodySize = resp.body?.contentLength() ?: -1
+                Log.i(TAG, "$method $url → 降级成功 HTTP ${resp.code} +${dt2}ms body=${bodySize}")
+                resp
+            } catch (e2: Exception) {
+                Log.e(TAG, "$method $url → 降级也失败 +${System.currentTimeMillis() - t0}ms err=${e2.message}", e2)
+                throw e2
+            }
+        } catch (e: Exception) {
+            val dt = System.currentTimeMillis() - t0
+            Log.e(TAG, "$method $url → 网络异常 +${dt}ms err=${e.javaClass.simpleName}: ${e.message}", e)
+            throw e
         }
+    }
 
     private fun getJson(path: String, params: Map<String, String> = emptyMap()): JSONObject {
         val url = (base + path).toHttpUrlOrNull()?.newBuilder()?.apply {
@@ -327,6 +350,12 @@ class EmbyClient(
         val out = ArrayList<Item>()
         var startIndex = 0
         var total = Int.MAX_VALUE
+        val scope = if (parentId != null) "库($parentId)" else "全量"
+        Log.i(TAG, "▶ fetchItemsPaged $scope pageSize=$pageSize extra=$extra")
+        // 当前页大小（遇到深翻页超时会自适应砍半）
+        var curPageSize = pageSize
+        var consecutivePageFailures = 0
+
         while (startIndex < total) {
             val params = mutableMapOf(
                 "IncludeItemTypes" to "Movie,Series",
@@ -336,23 +365,58 @@ class EmbyClient(
                 "EnableImageTypes" to "Primary,Backdrop",
                 "SortBy" to "DateCreated",
                 "SortOrder" to "Descending",
-                "Limit" to pageSize.toString(),
+                "Limit" to curPageSize.toString(),
                 "StartIndex" to startIndex.toString()
             )
             if (parentId != null) params["ParentId"] = parentId
             params.putAll(extra)
-            val json = getJson("/Users/$uid/Items", params)
-            val serverTotal = json.optInt("TotalRecordCount", -1)
+
+            // —— 5xx / 网络抖动 → 同页最多重试 RETRY_PAGE_TIMES 次 ——
+            var json: JSONObject? = runCatching { getJson("/Users/$uid/Items", params) }.getOrNull()
+            if (json != null) {
+                consecutivePageFailures = 0 // 成功则清零失败计数
+            } else {
+                var lastErr = runCatching { getJson("/Users/$uid/Items", params) }.exceptionOrNull()
+                Log.w(TAG, "  ❌ start=$startIndex Limit=$curPageSize 首跳异常：${lastErr?.message}")
+                for (i in 1..RETRY_PAGE_TIMES) {
+                    delay(RETRY_PAGE_BACKOFF_MS)
+                    val r = runCatching { getJson("/Users/$uid/Items", params) }
+                    if (r.isSuccess) { json = r.getOrNull(); Log.w(TAG, "  ✅ 第 $i 次重试成功"); break }
+                    lastErr = r.exceptionOrNull()
+                    Log.w(TAG, "  ❌ start=$startIndex 第 $i 次重试仍异常：${lastErr?.message}")
+                }
+
+                if (json == null) {
+                    consecutivePageFailures++
+                    // —— 自适应砍半 pageSize：深翻页 SQL 劣化，小 LIMIT 能绕过去 ——
+                    if (curPageSize > MIN_PAGE_SIZE) {
+                        curPageSize = (curPageSize / 2).coerceAtLeast(MIN_PAGE_SIZE)
+                        Log.w(TAG, "  🔧 start=$startIndex 连续 $consecutivePageFailures 次失败，pageSize 砍半 → $curPageSize，重新请求")
+                        delay(RETRY_PAGE_BACKOFF_MS)
+                        continue // 不前进 startIndex，用更小 LIMIT 再试同一页
+                    }
+                    Log.e(TAG, "  ⛔ start=$startIndex Limit=$curPageSize 已砍到最小仍连续失败，停止翻页，保留已拉 ${out.size} 条", lastErr)
+                    break
+                }
+            }
+
+            val serverTotal = json!!.optInt("TotalRecordCount", -1)
             if (serverTotal >= 0) total = serverTotal
             val page = parseItems(json.optJSONArray("Items"))
-            if (page.isEmpty()) break
+            if (page.isEmpty()) {
+                val itemsField = json.optJSONArray("Items")
+                Log.w(TAG, "  分页返回空 → Items数组=${itemsField?.length() ?: "null"}，结束翻页")
+                break
+            }
             out += page
             startIndex += page.size
             onPage?.invoke(out.size, if (total == Int.MAX_VALUE) 0 else total)
-            if (page.size < pageSize) break
+            Log.i(TAG, "  分页 start=$startIndex got=${page.size}/$curPageSize total(服务器)=$serverTotal 累计=${out.size}")
+            if (page.size < curPageSize) break
             if (out.size >= MAX_LIBRARY_ITEMS) break
             if (startIndex < total) delay(PAGE_THROTTLE_MS)
         }
+        Log.i(TAG, "◀ fetchItemsPaged $scope 完成：${out.size} 条")
         out
     }
 
@@ -1021,14 +1085,25 @@ class EmbyClient(
     }
 
     companion object {
-        /** 全量/增量分页的单页条数：太大单响应慢、太小请求多，500 是折中（用户拍板） */
-        private const val PAGE_SIZE = 500
+        private const val TAG = "EmbyDebug"
 
-        /** 翻页之间的节流（毫秒）：顺序拉、不并发，避免短时间轰服务器触发限流 */
-        private const val PAGE_THROTTLE_MS = 250L
+        /** 全量/增量分页的单页条数：原来 500 在大库深翻页时服务端容易超时，200 更稳 */
+        private const val PAGE_SIZE = 200
+
+        /** 翻页之间的节流（毫秒）：给服务端喘息时间，连续翻页压垮反代层是 500 主要原因 */
+        private const val PAGE_THROTTLE_MS = 600L
 
         /** 单次同步的安全上限：服务端 TotalRecordCount 异常时也不至于无限翻页拉爆内存 */
         private const val MAX_LIBRARY_ITEMS = 100_000
+
+        /** 单页请求失败后的重试次数（不含首跳，所以共 1 + RETRY_PAGE_TIMES 次） */
+        private const val RETRY_PAGE_TIMES = 2
+
+        /** 两次重试之间的退避（毫秒） */
+        private const val RETRY_PAGE_BACKOFF_MS = 1000L
+
+        /** 自适应砍半的下限：砍到这个数还挂就彻底放弃 */
+        private const val MIN_PAGE_SIZE = 25
 
         /**
          * Emby 播放直链（direct stream）。

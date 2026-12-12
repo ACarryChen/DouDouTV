@@ -1252,7 +1252,13 @@ class MediaRepository(private val context: Context) {
         val libs = views.filter { it.collectionType != "playlists" }
         var done = 0
         for ((index, lib) in libs.withIndex()) {
-            val items = client.fetchLibraryItems(lib.id, sinceMs) { f, _ -> onProgress(done + f, 0) }
+            // 单库容错：深翻页超时/库损坏都只影响自己，不拖垮整次同步
+            val items = runCatching {
+                client.fetchLibraryItems(lib.id, sinceMs) { f, _ -> onProgress(done + f, 0) }
+            }.getOrElse { err ->
+                android.util.Log.e("MediaRepo", "Emby 库「${lib.name}」同步失败，保留已拉 $done 条：${err.message}")
+                emptyList()
+            }
             if (items.isNotEmpty()) {
                 upsertMediaAll(
                     items.map { embyItemToEntity(source, it, lib.id, lib.name) },

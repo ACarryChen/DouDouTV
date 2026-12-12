@@ -92,8 +92,10 @@ fun NfBrowseScreen(
     // 换来源 / 换线路把选择重置：两个维度下的分类集合完全不同；
     // 「进详情再返回」是同一个 scopeKey，选择要从进程级记忆接着上次读 —— 落回第一个分类会被读成「返回时刷新了数据」
     val scopeKey = "${selectedSource?.id}_${vm.homeSiteKey}"
-    var onlineIdx by remember(scopeKey) { mutableStateOf(NfBrowseMemory.get("on_$scopeKey") ?: 0) }
-    var localIdx by remember(scopeKey) { mutableStateOf(NfBrowseMemory.get("lo_$scopeKey") ?: 0) }
+    // TVBox 分支记 typeId（服务端唯一标识，分类顺序变了也能找到同一颗）
+    var onlineTypeId by remember(scopeKey) { mutableStateOf(NfBrowseMemory.get("on_$scopeKey") ?: "") }
+    // Emby 分支记分类 name（库名 / 类型名 / 题材名，唯一标识；按条目数倒序的分类列表每次同步后 idx 会偏移）
+    var localCatName by remember(scopeKey) { mutableStateOf(NfBrowseMemory.get("lo_$scopeKey") ?: "全部") }
 
     val onlineCats = vm.homeCategories
     val localItems = remember(library, vm.homeSourceId, vm.homeSiteKey) { vm.filterForHome(library) }
@@ -110,8 +112,11 @@ fun NfBrowseScreen(
 
     val localCats = remember(localItems, serverGenres) { nfLocalCategories(localItems, serverGenres) }
 
-    val safeOnlineIdx = onlineIdx.coerceIn(0, (onlineCats.size - 1).coerceAtLeast(0))
-    val safeLocalIdx = localIdx.coerceIn(0, (localCats.size - 1).coerceAtLeast(0))
+    // TVBox：从 typeId 反查 idx；Emby：从 name 反查 idx。找不到就回退 0（第一颗/全部）。
+    val safeOnlineIdx = onlineCats.indexOfFirst { it.typeId == onlineTypeId }
+        .takeIf { it >= 0 }?.coerceAtMost(onlineCats.size - 1) ?: 0
+    val safeLocalIdx = localCats.indexOfFirst { it.name == localCatName }
+        .takeIf { it >= 0 }?.coerceAtMost(localCats.size - 1) ?: 0
     val currentTypeId = onlineCats.getOrNull(safeOnlineIdx)?.typeId
 
     val labels = if (isTvBox) onlineCats.map { it.typeName } else localCats.map { it.name }
@@ -173,9 +178,11 @@ fun NfBrowseScreen(
         else -> chrome.tabOf(NfTab.Browse)
     }
 
-    // 记忆的是「修正后」的下标：分类集合变短时被 clamp 过，下次进来不该再跳一格
+    // 存 typeId / 分类名：排序变了也能反查同一颗（Emby 按条目数倒序的分类每次同步后 idx 会偏移）
     LaunchedEffect(scopeKey, selIndex) {
-        NfBrowseMemory.save(if (isTvBox) "on_$scopeKey" else "lo_$scopeKey", selIndex)
+        val value = if (isTvBox) onlineCats.getOrNull(selIndex)?.typeId ?: ""
+                   else localCats.getOrNull(selIndex)?.name ?: "全部"
+        NfBrowseMemory.save(if (isTvBox) "on_$scopeKey" else "lo_$scopeKey", value)
     }
 
     // 本页只抢一次焦：有内容交给网格首卡，没内容交给空态那颗按钮，
@@ -370,11 +377,11 @@ fun NfBrowseScreen(
                                 if (isTvBox) {
                                     // 二次 OK 落在已选中的分类上 → 展开筛选面板（源站没下发 filters 则无动作）
                                     if (i == safeOnlineIdx && groups.isNotEmpty()) panelOpen = true
-                                    else onlineIdx = i
+                                    else onlineTypeId = onlineCats.getOrNull(i)?.typeId ?: ""
                                 } else if (i == safeLocalIdx && groups.isNotEmpty()) {
                                     // Emby 同口径：二次 OK 展开本地筛选面板
                                     panelOpen = true
-                                } else localIdx = i
+                                } else localCatName = localCats.getOrNull(i)?.name ?: "全部"
                             },
                             downFocusRequester = contentAnchor,
                             upFocusRequester = chrome.tabOf(NfTab.Browse),
@@ -498,15 +505,19 @@ fun NfBrowseScreen(
 }
 
 /**
- * 分类选择进度表：按「来源_线路」记住这一路选到第几个分类。
+ * 分类选择进度表：按「来源_线路」记住这一路选的那颗分类。
  *
  * 放在进程级而不是 ViewModel：本页组件在进详情时被摘出组合，`remember` 会连状态一起销毁，
  * 返回后重新从 0 开始就等于换了一个分类，整屏内容跟着换 —— 用户读到的是「返回时刷新了」。
+ *
+ * 存名字 / typeId 而不是 idx：Emby 分类按库名动态排序（条目数倒序 + NSFW 压底），
+ * 同步完条目数变了 → 排序变了 → idx 偏移了 → "库B" 的 idx 变成了原来 "库C" 的位置。
+ * 用 category name 或 typeId 这类唯一标识反查，排序怎么变都能找到同一颗。
  */
 private object NfBrowseMemory {
-    private val selected = HashMap<String, Int>()
-    fun get(key: String): Int? = synchronized(selected) { selected[key] }
-    fun save(key: String, index: Int): Unit = synchronized(selected) { selected[key] = index }
+    private val selected = HashMap<String, String>()
+    fun get(key: String): String? = synchronized(selected) { selected[key] }
+    fun save(key: String, value: String): Unit = synchronized(selected) { selected[key] = value }
 }
 
 /** 网格底部那一行的状态：加载中 / 已到底 / 上一页失败 */

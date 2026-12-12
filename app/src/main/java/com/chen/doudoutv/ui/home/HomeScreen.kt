@@ -624,16 +624,21 @@ private fun LazyListScope.DynamicGallerySections(
 
     // Emby 媒体库优先：条目带 libraryName 时按库铺行（NSFW/国漫 等是 CollectionFolder，不是题材）。
     // 库名已含「电影/电视剧」，不再另铺类型行免重名；无库信息（TVBox/旧数据/回退整库）才退类型+题材。
+    // 首页纵向分区用**稳定排序**（按库名字母序），不跟 LibraryDisplayOrder 走条目数倒序 ——
+    // 同步完某个库条目数暴涨会把它顶到第一行、挤压其他库，ReturnSpot 记住的 firstVisibleItemIndex
+    // 就会指向另一个库的 section（"回到一个不存在的分类"的根因）。分类浏览页才需要热度倒序。
     val libraryBlocks = library
         .filter { it.libraryName.isNotBlank() && it.kind != MediaKind.EPISODE }
         .groupBy { it.libraryName }
-        .entries.sortedWith(LibraryDisplayOrder)
+        .entries.sortedBy { it.key }
     if (libraryBlocks.isNotEmpty()) {
         for ((name, items) in libraryBlocks) {
             GallerySection(
                 title = name,
                 items = items.distinctBy { it.id }.take(LAZY_TAKE),
                 cardWidth = cardWidth,
+                // Emby 媒体库 tab 结构：kind=null, genre=null, library=库名（kind 字段留给类型分区用）。
+                // 这里对齐 tab 结构，否则 initialKind 传值永远匹配不上 tab.kind=null → "标签没选中"。
                 onMore = { onMore(null, null, name) },
                 onOpenDetail = onOpenDetail
             )
@@ -1085,11 +1090,17 @@ fun GenreScreen(
     val columns = if (isTv) 6 else 3
     val hSpacing = if (isTv) 14.dp else 9.dp
 
-    // kind / genre / library 记在 ReturnSpot 里：进详情页再回来时不丢选中态
+    // kind / genre / library 记在 ReturnSpot 里：进详情页再回来时不丢选中态。
+    // ReturnSpot 存 String 非空值（null ?: ""），读回来空串必须翻回 null —— 否则 "" 不是 null，
+    // 传给 DAO 会变成 m.kind = '' 永远不匹配，传给 GenreTab 匹配也会 miss tab.kind=null。
     val pageKey = "phone_genre_page/${initialKind}/${initialGenre}/${initialLibrary}"
-    var kind by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/kind") ?: initialKind) }
-    var genre by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/genre") ?: initialGenre) }
-    var library by remember { mutableStateOf(ReturnSpot.standOf("$pageKey/library") ?: initialLibrary) }
+    // 从 ReturnSpot 读字符串 + 空串→null 转换（ReturnSpot 存 String 非空值，null 被翻成 ""）
+    val rsKind = ReturnSpot.standOf("$pageKey/kind").let { if (it.isNullOrBlank()) initialKind else it }
+    val rsGenre = ReturnSpot.standOf("$pageKey/genre").let { if (it.isNullOrBlank()) initialGenre else it }
+    val rsLibrary = ReturnSpot.standOf("$pageKey/library").let { if (it.isNullOrBlank()) initialLibrary else it }
+    var kind by remember { mutableStateOf(rsKind) }
+    var genre by remember { mutableStateOf(rsGenre) }
+    var library by remember { mutableStateOf(rsLibrary) }
     LaunchedEffect(kind) { ReturnSpot.saveStand("$pageKey/kind", kind ?: "") }
     LaunchedEffect(genre) { ReturnSpot.saveStand("$pageKey/genre", genre ?: "") }
     LaunchedEffect(library) { ReturnSpot.saveStand("$pageKey/library", library ?: "") }
@@ -1130,9 +1141,15 @@ fun GenreScreen(
         }
     }
 
+    // 传给 DAO 前统一做空串→null 翻译：DAO 的 SQL 用 `:kind IS NULL OR m.kind = :kind` 过滤，
+    // 传空串会变成 `m.kind = ''` 永远不匹配。ReturnSpot 存 null 时翻成 ""、读回来后 rsRead 虽然
+    // 翻了 null，但多入口（tab 点击、ReturnSpot、initial 参数）统一在这里兜底一次更安全。
+    val daoKind = if (kind.isNullOrBlank()) null else kind
+    val daoGenre = if (genre.isNullOrBlank()) null else genre
+    val daoLibrary = if (library.isNullOrBlank()) null else library
     LaunchedEffect(kind, genre, library) {
         loading = true
-        items = runCatching { vm.browseGenre(kind, genre, GENRE_PAGE_SIZE, 0, library) }
+        items = runCatching { vm.browseGenre(daoKind, daoGenre, GENRE_PAGE_SIZE, 0, daoLibrary) }
             .getOrDefault(emptyList())
         loading = false
     }
@@ -1336,7 +1353,7 @@ fun GenreScreen(
                                         loadingMore = true
                                         scope.launch {
                                             val more = runCatching {
-                                                vm.browseGenre(kind, genre, GENRE_PAGE_SIZE, items.size, library)
+                                                vm.browseGenre(daoKind, daoGenre, GENRE_PAGE_SIZE, items.size, daoLibrary)
                                             }.getOrDefault(emptyList())
                                             // 追加下一页，去重防止同步间隙产生重复
                                             items = items + more.filterNot { next -> items.any { it.id == next.id } }
