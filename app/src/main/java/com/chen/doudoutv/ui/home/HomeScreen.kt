@@ -188,6 +188,11 @@ fun HomeScreen(
         }
     }
 
+    // 顶栏「压图色」：顶栏压在 Hero 大图/深色画面上时用白（图上白字恒可读）；
+    // Hero 空态（392dp 占位分支，落在浅色 themeBackdrop 上）时白字/白图标会隐形，
+    // 此时整条顶栏前景改用主题文字色。仅首页局部判断，不引入全局 token。
+    val topBarFg = if (heroItems.isEmpty()) AppColors.TextPrimary else Color.White
+
     // 轮播图「刮削海报优先」：media 行上的图常常只是源站小缩略图（刮削回填是只补空，
     // 源站有图时 TMDB 那份进不了 media 行），高清那份在 scraped_meta 表里。
     // 只读表、不联网；查过没有记空串，避免每次重组重查。
@@ -247,9 +252,13 @@ fun HomeScreen(
                 if (heroItems.isNotEmpty()) {
                     // 过渡不再单独占一行：减淡带由 HeroBanner 内部悬出下边界绘制，
                     // 海报和「继续观看」之间只剩区块本身的留白
+                    // 用户滚动首页期间 Hero 轮播与 Ken Burns 冻结计时（空闲 3s 后由
+                    // HeroBanner 内部恢复）；isScrollInProgress 翻转才通知，不随像素滚动重组
+                    val homeInteracting = remember { derivedStateOf { listState.isScrollInProgress } }
                     HeroBanner(
                         items = heroItems,
                         isTv = isTv,
+                        homeInteracting = homeInteracting,
                         scrapedArts = heroArtOverrides,
                         onOpen = { onOpenDetail(it.id) },
                         onPlay = { onPlay(it) }
@@ -408,7 +417,7 @@ fun HomeScreen(
                 Text(
                     "DouDouTV",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
+                    color = topBarFg,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.5.sp
                 )
@@ -416,7 +425,7 @@ fun HomeScreen(
                     if (vm.scanning) vm.scanMessage.ifBlank { "同步中…" }
                     else "${filteredLibrary.size} 个条目 · ${sources.size} 个来源",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f)
+                    color = topBarFg.copy(alpha = 0.72f)
                 )
             }
 
@@ -426,14 +435,16 @@ fun HomeScreen(
                 HomeSourceSelector(
                     sources = sources,
                     selectedId = selectedSource?.id,
-                    onSelect = { vm.selectHomeSource(it) }
+                    onSelect = { vm.selectHomeSource(it) },
+                    tint = topBarFg
                 )
                 if (showLineButton) {
                     HomeLineSelector(
                         sites = namedSites,
                         selectedKey = vm.homeSiteKey,
                         onSelect = { key, site -> vm.selectHomeSite(key, site) },
-                        onManage = { showLineManager = true }
+                        onManage = { showLineManager = true },
+                        tint = topBarFg
                     )
                 }
             }
@@ -449,10 +460,10 @@ fun HomeScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.padding(5.dp).width(20.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = topBarFg
                     )
                 } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新当前来源", tint = Color.White)
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新当前来源", tint = topBarFg)
                 }
             }
         }
@@ -827,12 +838,13 @@ private fun EmptyState(vm: LibraryViewModel) {
     }
 }
 
-/** 顶栏来源按钮：图标样式（与搜索/刷新一致），点击弹出来源选择菜单 */
+/** 顶栏来源按钮：图标样式（与搜索/刷新一致），点击弹出来源选择菜单；tint 由调用方按「压图色」传入 */
 @Composable
 private fun HomeSourceSelector(
     sources: List<SourceEntity>,
     selectedId: Long?,
-    onSelect: (Long) -> Unit
+    onSelect: (Long) -> Unit,
+    tint: Color
 ) {
     var expanded by remember { mutableStateOf(false) }
     // 首页来源选择屏蔽直播源：LIVE 只在直播页里选（直播页有自己的直播源选择器），
@@ -840,7 +852,7 @@ private fun HomeSourceSelector(
     val homeSources = remember(sources) { sources.filter { it.kind != SourceKind.LIVE } }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Filled.Source, contentDescription = "选择来源", tint = Color.White)
+            Icon(Icons.Filled.Source, contentDescription = "选择来源", tint = tint)
         }
         HomePickerMenu(
             expanded = expanded,
@@ -884,13 +896,14 @@ private fun HomeSourceSelector(
 }
 
 /** 顶栏线路（TVBox 站点）按钮：图标样式，点击弹出线路选择菜单。
- *  菜单第一位固定为「线路管理」入口，点击屏蔽/恢复线路。 */
+ *  菜单第一位固定为「线路管理」入口，点击屏蔽/恢复线路。tint 由调用方按「压图色」传入。 */
 @Composable
 private fun HomeLineSelector(
     sites: List<TvBoxSite>,
     selectedKey: String?,
     onSelect: (String?, TvBoxSite?) -> Unit,
-    onManage: () -> Unit = {}
+    onManage: () -> Unit = {},
+    tint: Color
 ) {
     var expanded by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
@@ -909,7 +922,7 @@ private fun HomeLineSelector(
     }
     Box {
         IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.AutoMirrored.Filled.AltRoute, contentDescription = "选择线路", tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.AltRoute, contentDescription = "选择线路", tint = tint)
         }
         HomePickerMenu(
             expanded = expanded,

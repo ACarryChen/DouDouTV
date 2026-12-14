@@ -720,6 +720,8 @@ fun NfNavBar(
     belowFocusRequester: FocusRequester?,
     tabFocus: (NfTab) -> FocusRequester,
     scopeFocus: FocusRequester,
+    /** tab 管理弹窗入口（过滤图标）的焦点锚点：弹窗关闭后焦点归还到这里 */
+    tabManagerEntry: FocusRequester? = null,
     /** 悬浮装配（首页顶栏压在 Hero 上）时为 true：整条导航字/图标钉白 */
     onImage: Boolean = false,
     modifier: Modifier = Modifier
@@ -771,7 +773,13 @@ fun NfNavBar(
                         contentDescription = "管理顶栏",
                         onClick = onManageTabs,
                         onImage = onImage,
-                        modifier = route.padding(bottom = 5.dp + NfSelectedRuleHeight)
+                        modifier = route
+                            .padding(bottom = 5.dp + NfSelectedRuleHeight)
+                            // 弹窗关闭后焦点归还的落点（NfScaffold closeTabManager 用）
+                            .then(
+                                if (tabManagerEntry != null) Modifier.focusRequester(tabManagerEntry)
+                                else Modifier
+                            )
                     )
                 }
                 Spacer(Modifier.matchParentSize().nfBarFrameOverlay(tabBar))

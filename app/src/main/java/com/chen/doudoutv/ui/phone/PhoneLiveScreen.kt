@@ -95,6 +95,7 @@ import com.chen.doudoutv.core.LiveSourcePrefs
 import com.chen.doudoutv.data.live.LiveRepository
 import com.chen.doudoutv.player.LivePlayerSession
 import com.chen.doudoutv.ui.LibraryViewModel
+import com.chen.doudoutv.ui.player.PlayerPillBackground
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.themeBackdrop
@@ -436,6 +437,8 @@ private fun PhoneLiveFullscreenDialog(
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                         // 加载图标唯一：由控制条自带 buffering 展示，页面不再叠 spinner
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        // 胶囊底品牌化：doudou_pill_bg 的焦点色随当前色板走
+                        PlayerPillBackground.applyTo(this)
 
                         findViewById<TextView>(R.id.doudou_title)?.text =
                             if (sourceName.isNotBlank()) "$currentChannelName · $sourceName" else currentChannelName

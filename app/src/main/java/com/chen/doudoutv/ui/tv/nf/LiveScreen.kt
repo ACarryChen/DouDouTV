@@ -117,7 +117,7 @@ import com.chen.doudoutv.ui.theme.TvText
 import com.chen.doudoutv.ui.components.ShimmerBox
 import com.chen.doudoutv.ui.tv.tvClaimFocusOnEnter
 import com.chen.doudoutv.ui.tv.tvFocusRing
-import com.chen.doudoutv.ui.tv.tvMoveFocus
+
 import com.fongmi.android.tv.bean.Group
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -180,6 +180,11 @@ fun LiveScreen(
     /** 退出全屏时自增：频道列表据此把焦点送到正在播放的那一条 */
     var playingFocusTick by remember { mutableIntStateOf(0) }
 
+    /** 全屏换台 OSD：playAt 每次换台自增（连按时刷新内容并重置淡出计时） */
+    var osdTick by remember { mutableIntStateOf(0) }
+    /** 换台 OSD 是否可见：osdTick 驱动浮现，2s 后自动淡出 */
+    var osdVisible by remember { mutableStateOf(false) }
+
     /** 双形态 */
     var fullscreen by remember { mutableStateOf(false) }
     /** 全屏时频道浮层是否展开（小窗时侧栏常驻） */
@@ -203,6 +208,9 @@ fun LiveScreen(
     val exoPlayer: ExoPlayer = remember(session) {
         session.attach { b, p ->
             buffering = b; playing = p; if (b) playError = null
+            // 选台成功（真正起播）后自动收起全屏频道抽屉：抽屉只承担「选台」，
+            // 选完就让位给画面；换台失败时抽屉保持展开方便继续选（BACK 手动收起不变）
+            if (p && fullscreen && drawerOpen) drawerOpen = false
         }
     }
 
@@ -323,6 +331,8 @@ fun LiveScreen(
         playingGroup = groupIdx; playingChannel = chIdx; browseGroup = groupIdx
         elapsedSec = 0; playError = null; buffering = true
         session.play(channel)
+        // 驱动全屏换台 OSD：osdTick 变化会重启下方计时（连按换台 = 刷新内容 + 重置计时）
+        osdTick++
     }
 
     // ---------- 全屏状态机 ----------
@@ -349,17 +359,25 @@ fun LiveScreen(
         }
     }
 
+    // 换台 OSD：浮现 2s 后自动淡出；osdTick 变化即重启本协程（连按换台只刷新内容、重置计时）
+    LaunchedEffect(osdTick) {
+        if (osdTick <= 0) return@LaunchedEffect
+        osdVisible = true
+        delay(2000)
+        osdVisible = false
+    }
+
     // ---------- Back 键分层 ----------
     // 全屏：频道浮层 → 功能栏 + 时间轴 → 退出全屏（退出后焦点落到正在播放的频道条目）
-    // 小屏：不出栈、不回首页，焦点直接回到导航条「直播」tab
     // 播放失败遮罩吃掉一次 BACK：先让用户关掉错误卡，再谈其他层。
-    BackHandler(enabled = true) {
+    // 小屏：错误卡之外没有可消费的返回层（频道列表常驻、抽屉仅存在于全屏），
+    // 不再拦截 BACK —— 交还系统，让 TvApp 的 tabStack 出栈语义生效。
+    BackHandler(enabled = playError != null || fullscreen) {
         when {
             playError != null -> playError = null
             fullscreen && drawerOpen -> drawerOpen = false
             fullscreen && (toolbarOpen || overlayVisible) -> { toolbarOpen = false; overlayVisible = false }
-            fullscreen -> exitFullscreen()
-            else -> chrome?.tabOf(NfTab.Live)?.let { tvMoveFocus(it) }
+            else -> exitFullscreen()
         }
     }
 
@@ -423,6 +441,7 @@ fun LiveScreen(
                     playing = playing,
                     playError = playError,
                     elapsedSec = elapsedSec,
+                    showSwitchOsd = fullscreen && osdVisible,
                     navFocused = navFocus,
                     exoPlayer = exoPlayer,
                     listRequester = listRequester,
@@ -516,6 +535,8 @@ private fun LiveMainSurface(
     playing: Boolean,
     playError: String?,
     elapsedSec: Int,
+    /** 全屏换台 OSD 是否可见：换台后 2s 内为 true（由 osdTick/osdVisible 驱动） */
+    showSwitchOsd: Boolean,
     navFocused: Boolean,
     exoPlayer: ExoPlayer,
     listRequester: FocusRequester,
@@ -676,7 +697,7 @@ private fun LiveMainSurface(
                         Text(
                             "LIVE",
                             color = Color.White,
-                            fontSize = 10.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
@@ -685,7 +706,7 @@ private fun LiveMainSurface(
                             Text(
                                 currentCh.name,
                                 color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 11.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1
                             )
@@ -758,7 +779,7 @@ private fun LiveMainSurface(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(currentGroupName, color = Color.White, fontSize = 10.5.sp)
+                                    Text(currentGroupName, color = Color.White, fontSize = 14.sp)
                                 }
                             }
                             if (sourceName.isNotBlank()) {
@@ -766,7 +787,7 @@ private fun LiveMainSurface(
                                 Text(
                                     sourceName,
                                     color = Color.White.copy(alpha = 0.55f),
-                                    fontSize = 11.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1
                                 )
                             }
@@ -793,7 +814,7 @@ private fun LiveMainSurface(
                             if (overlayVisible) {
                                 // 直播条：品牌色实条延伸全宽（无进度概念，替代点播 SeekBar）
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("直播", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
+                                    Text("直播", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
                                     Spacer(Modifier.width(10.dp))
                                     Box(
                                         Modifier
@@ -817,7 +838,7 @@ private fun LiveMainSurface(
                                             .background(Color.White.copy(alpha = 0.14f))
                                             .padding(horizontal = 10.dp, vertical = 3.dp)
                                     ) {
-                                        Text(elapsedText, color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                        Text(elapsedText, color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                                     }
                                 }
                             }
@@ -853,6 +874,61 @@ private fun LiveMainSurface(
                 }
             }
 
+            // ---------- 全屏换台 OSD ----------
+            // ↑ / ↓ 换台与抽屉选台后的即时反馈：屏幕底部浮现频道信息 pill，
+            // 2s 自动淡出（osdTick 驱动，连按换台只刷新内容并重置计时）。
+            // 纯展示层：无 focusable / clickable，不参与焦点竞争；样式沿用小窗 LIVE 胶囊同款。
+            AnimatedVisibility(
+                visible = showSwitchOsd,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                // EPG 节目名能拿到且与频道名不同才一并展示（getShow 为空时回落到 name，去重）
+                val osdShow = currentCh?.show
+                    .orEmpty()
+                    .takeIf { it.isNotBlank() && it != currentCh?.name }
+                    .orEmpty()
+                Box(
+                    Modifier
+                        .padding(bottom = 96.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val osdNumber = currentCh?.number.orEmpty()
+                        if (osdNumber.isNotBlank()) {
+                            Text(
+                                osdNumber,
+                                color = AppColors.Brand,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            currentCh?.name ?: "",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        if (osdShow.isNotBlank()) {
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                osdShow,
+                                color = Color.White.copy(alpha = 0.6f),
+                                fontSize = 14.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             // 加载中：失败卡出现后立即让位，两层文字不再叠在一起
             AnimatedVisibility(
                 visible = buffering && !playing && playError == null,
@@ -862,8 +938,8 @@ private fun LiveMainSurface(
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         androidx.compose.material3.CircularProgressIndicator(color = AppColors.Brand, modifier = Modifier.size(32.dp))
-                        Text("正在接入直播源", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("频道列表仍可操作", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                        Text("正在接入直播源", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("频道列表仍可操作", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
                     }
                 }
             }
@@ -966,7 +1042,7 @@ private fun LiveMainSurface(
                                         .background(AppColors.Brand.copy(alpha = 0.16f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
-                                    Text(currentGroupName, color = AppColors.Brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(currentGroupName, color = AppColors.Brand, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -974,18 +1050,18 @@ private fun LiveMainSurface(
                             if (playing) {
                                 Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(AppColors.Ok))
                                 Spacer(Modifier.width(6.dp))
-                                Text("直播中", color = TvText.Body, fontSize = 12.sp)
+                                Text("直播中", color = TvText.Body, fontSize = 14.sp)
                             } else {
                                 Text(
                                     if (buffering) "缓冲中…" else "已暂停",
                                     color = TvText.Body,
-                                    fontSize = 12.sp
+                                    fontSize = 14.sp
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
-                            Text("已直播", color = TvText.Meta, fontSize = 12.sp)
+                            Text("已直播", color = TvText.Meta, fontSize = 14.sp)
                             Spacer(Modifier.width(6.dp))
-                            Text(elapsedText, color = TvText.Meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            Text(elapsedText, color = TvText.Meta, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
@@ -1043,7 +1119,7 @@ private fun LiveMainSurface(
                 playingChannel = playingChannel,
                 sourceName = sourceName,
                 onBrowseGroup = onBrowseGroup,
-                // 选择后保持常驻，只在 BACK 时才收起
+                // 选台成功（真正起播）后自动收起抽屉；BACK 仍可手动收起
                 onSelect = onSelect,
                 drawerMode = true,
                 panelRequester = drawerRequester,
@@ -1093,7 +1169,7 @@ private fun FullscreenButton(
             Text(
                 "全屏",
                 color = if (focused) AppColors.OnBrand else Color.White,
-                fontSize = 12.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
             androidx.compose.material3.Icon(
@@ -1179,7 +1255,7 @@ private fun LiveErrorOverlay(message: String) {
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(message, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp)
+            Text(message, color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
         }
     }
 }
@@ -1349,13 +1425,13 @@ private fun ChannelPanel(
                     Text(
                         sourceName.ifBlank { "未配置直播源" },
                         color = TvText.Title,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false
                     )
                     Spacer(Modifier.weight(1f))
-                    Text("${groups.size} 分类", color = TvText.Muted, fontSize = 11.sp)
+                    Text("${groups.size} 分类", color = TvText.Muted, fontSize = 14.sp)
                     Spacer(Modifier.width(4.dp))
                     androidx.compose.material3.Icon(
                         imageVector = Icons.Filled.ExpandMore,
@@ -1430,10 +1506,10 @@ private fun ChannelPanel(
                                 color = when { selected -> AppColors.Brand
                                             focused -> TvText.Title
                                             else -> TvText.Meta },
-                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.width(5.dp))
-                            Text(g.channel.size.toString(), color = TvText.Muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            Text(g.channel.size.toString(), color = TvText.Muted, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
@@ -1560,31 +1636,41 @@ private fun PlayerView.swapSurfaceToTextureView() {
  * 内容在边缘处逐渐变透明，露出面板底色。
  * 不能用一叠同色蒙版糊，那样只是盖住内容，边缘依旧是一条硬线。
  */
-private fun Modifier.fadeEdge(horizontal: Boolean, length: Dp): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+private fun Modifier.fadeEdge(horizontal: Boolean, length: Dp): Modifier {
+    // Brush 闭包缓存：滚动重绘时 span 不变就直接复用上次的渐变，不再每帧重建。
+    // 缓存挂在 modifier 实例的生命周期上，重组重建 modifier 时自然失效重建。
+    var cachedSpan = Float.NaN
+    var cachedBrush: Brush? = null
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             val span = if (horizontal) size.width else size.height
             val fade = length.toPx().coerceAtMost(span)
             if (fade <= 0f) return@drawWithContent
             val edge = span - fade
-            // 渐变两端：靠内容一侧全不透明，边缘一侧全透明
-            val brush = if (horizontal) {
-                Brush.horizontalGradient(
-                    0f to Color.Black,
-                    edge / span to Color.Black,
-                    1f to Color.Transparent
-                )
-            } else {
-                Brush.verticalGradient(
-                    0f to Color.Black,
-                    edge / span to Color.Black,
-                    1f to Color.Transparent
-                )
+            var brush = cachedBrush
+            if (brush == null || cachedSpan != span) {
+                cachedSpan = span
+                // 渐变两端：靠内容一侧全不透明，边缘一侧全透明
+                brush = if (horizontal) {
+                    Brush.horizontalGradient(
+                        0f to Color.Black,
+                        edge / span to Color.Black,
+                        1f to Color.Transparent
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        0f to Color.Black,
+                        edge / span to Color.Black,
+                        1f to Color.Transparent
+                    )
+                }
+                cachedBrush = brush
             }
             // DstIn：保留已有内容中「被新绘制区域覆盖」的部分
             drawRect(brush = brush, blendMode = BlendMode.DstIn)
         }
+}
 
 /**
  * 直播源切换选择器：直接列出全部可用直播源（自定义 / 来源页 LIVE / TVBox / 内置），
@@ -1760,14 +1846,15 @@ private fun ChannelRow(
             Text(
                 channel.number.ifBlank { "—" },
                 color = if (playing && !focused) AppColors.Brand else TvText.Muted,
-                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace,
-                modifier = Modifier.width(26.dp)
+                // 14sp 等宽数字比原 11sp 宽约三成：26dp 装不下三位以上号码，放宽到 30dp
+                modifier = Modifier.width(30.dp)
             )
             Text(
                 channel.name,
                 color = nameColor,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = if (playing || focused) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.weight(1f)
             )
@@ -1821,26 +1908,62 @@ private fun LiveTvChip(
 
 @Composable
 private fun PlayingBar() {
-    // 简化：用 3 根静态 Pill + 动画 alpha 代替 infiniteRepeatable（避免 Compose key 签名变化）
-    val anim1 by animateFloatAsState(
+    // GPU 化：三个 infinite 动画的值只在 graphicsLayer（draw 阶段）lambda 里读取，
+    // 每帧仅更新 RenderNode 的 scale/alpha 属性走 GPU 合成 —— 不重组、不重布局。
+    // 各柱固定为最大高度，scaleY 把 (min..max) 动画区间映射回去，transformOrigin 底部对齐，
+    // 视觉参数与旧实现一致（柱高 4-12 / 10-16 / 6-13dp，alpha 0.35-0.85）。
+    val a1 by animateFloatAsState(
         targetValue = 0.5f,
         animationSpec = infiniteRepeatable(tween(300, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
         label = "eq1"
     )
-    val anim2 by animateFloatAsState(
+    val a2 by animateFloatAsState(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(420, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
         label = "eq2"
     )
-    val anim3 by animateFloatAsState(
+    val a3 by animateFloatAsState(
         targetValue = 0.65f,
         animationSpec = infiniteRepeatable(tween(520, easing = androidx.compose.animation.core.LinearEasing), RepeatMode.Reverse),
         label = "eq3"
     )
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Box(Modifier.width(2.5.dp).height((4 + anim1 * 8).dp).clip(RoundedCornerShape(2.dp)).background(AppColors.Brand.copy(alpha = 0.35f + anim1 * 0.5f)))
-        Box(Modifier.width(2.5.dp).height((10 + anim2 * 6).dp).clip(RoundedCornerShape(2.dp)).background(AppColors.Brand.copy(alpha = 0.35f + anim2 * 0.5f)))
-        Box(Modifier.width(2.5.dp).height((6 + anim3 * 7).dp).clip(RoundedCornerShape(2.dp)).background(AppColors.Brand.copy(alpha = 0.35f + anim3 * 0.5f)))
+        Box(
+            Modifier
+                .width(2.5.dp)
+                .height(12.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleY = (4f + a1 * 8f) / 12f
+                    alpha = 0.35f + a1 * 0.5f
+                }
+                .clip(RoundedCornerShape(2.dp))
+                .background(AppColors.Brand)
+        )
+        Box(
+            Modifier
+                .width(2.5.dp)
+                .height(16.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleY = (10f + a2 * 6f) / 16f
+                    alpha = 0.35f + a2 * 0.5f
+                }
+                .clip(RoundedCornerShape(2.dp))
+                .background(AppColors.Brand)
+        )
+        Box(
+            Modifier
+                .width(2.5.dp)
+                .height(13.dp)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                    scaleY = (6f + a3 * 7f) / 13f
+                    alpha = 0.35f + a3 * 0.5f
+                }
+                .clip(RoundedCornerShape(2.dp))
+                .background(AppColors.Brand)
+        )
     }
 }
 

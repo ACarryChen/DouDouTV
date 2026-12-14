@@ -29,6 +29,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.chen.doudoutv.R
 import com.chen.doudoutv.data.live.LiveRepository
+import com.chen.doudoutv.ui.player.PlayerPillBackground
 import com.fongmi.android.tv.api.LiveApi
 import com.fongmi.android.tv.bean.Channel
 import com.fongmi.android.tv.bean.Group
@@ -125,6 +126,8 @@ class PhoneLivePlayerActivity : ComponentActivity() {
         view.setShutterBackgroundColor(android.graphics.Color.BLACK)
         view.controllerShowTimeoutMs = 6_000
         view.controllerAutoShow = true
+        // 胶囊底品牌化：doudou_pill_bg 的焦点色随当前色板走
+        PlayerPillBackground.applyTo(view)
 
         titleView = view.findViewById<TextView>(R.id.doudou_title).also {
             it?.text = if (sourceNameState.isNotBlank()) "$channelName · $sourceNameState" else channelName

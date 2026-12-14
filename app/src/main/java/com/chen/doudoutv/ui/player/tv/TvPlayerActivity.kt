@@ -208,8 +208,24 @@ class TvPlayerActivity : ComponentActivity() {
      */
     private var epWindowStart by mutableStateOf(0)
     private var toast by mutableStateOf<String?>(null)
+
+    /**
+     * 错误类 toast 标记：错误文案长（还要用户按它决定下一步 —— 换线路 / 查网络），
+     * 停留 4 秒；成功/操作回执短文案仍是 1.6 秒。随 toast 一起被 LaunchedEffect 清掉。
+     */
+    private var toastLong by mutableStateOf(false)
     private var seekHint by mutableStateOf<String?>(null)
     private var isPlaying by mutableStateOf(false)
+
+    /**
+     * 可聚焦进度条的聚焦态：进度层展开时按 ↑ 进入。
+     * 进入后方向键只步进预览落点（左右 ±10s、上下 ±60s），OK 才真正 seek 过去，
+     * 返回键取消；与 ↓ 呼出工具栏的普通态语义互不干扰。
+     */
+    private var progressSeekMode by mutableStateOf(false)
+
+    /** 步进预览的落点（毫秒）：进度层的位置文本与轨道实时反映它，不真正 seek */
+    private var previewPositionMs by mutableStateOf(0L)
 
     /**
      * 缓冲提示（非空 = 正在「想播但没数据」）。
@@ -524,18 +540,20 @@ class TvPlayerActivity : ComponentActivity() {
                         play(ep, maxOf(p.currentPosition, positionMs), forceRefresh = true)
                         return
                     }
-                    toast = when {
-                        causeMsg?.startsWith("HTTP 404") == true -> causeMsg
-                        causeMsg?.startsWith("HTTP 403") == true ||
-                        causeMsg?.startsWith("HTTP 412") == true -> causeMsg
-                        error.errorCodeName.contains("BAD_HTTP") -> "视频源不可用，请检查来源或切换其他线路"
-                        // 容器读到损坏数据（片尾补零、上传截断），不是网络问题
-                        causeMsg?.contains("varint") == true || causeMsg?.contains("EOF found") == true ->
-                            "视频文件不完整（读到损坏数据），可换一条线路试试"
-                        error.errorCodeName == "ERROR_CODE_IO_UNSPECIFIED" -> "网络连接异常，请检查网络设置"
-                        error.errorCodeName == "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED" -> "视频格式不支持"
-                        else -> "播放失败：${error.errorCodeName}"
-                    }
+                    toastError(
+                        when {
+                            causeMsg?.startsWith("HTTP 404") == true -> causeMsg
+                            causeMsg?.startsWith("HTTP 403") == true ||
+                            causeMsg?.startsWith("HTTP 412") == true -> causeMsg
+                            error.errorCodeName.contains("BAD_HTTP") -> "视频源不可用，请检查来源或切换其他线路"
+                            // 容器读到损坏数据（片尾补零、上传截断），不是网络问题
+                            causeMsg?.contains("varint") == true || causeMsg?.contains("EOF found") == true ->
+                                "视频文件不完整（读到损坏数据），可换一条线路试试"
+                            error.errorCodeName == "ERROR_CODE_IO_UNSPECIFIED" -> "网络连接异常，请检查网络设置"
+                            error.errorCodeName == "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED" -> "视频格式不支持"
+                            else -> "播放失败：${error.errorCodeName}"
+                        }
+                    )
                 }
             })
         }
@@ -659,7 +677,7 @@ class TvPlayerActivity : ComponentActivity() {
                 }
                 return
             }
-            toast = msg
+            toastError(msg)
         }
 
         override fun onPlayerRebuild(newPlayer: Player) {
@@ -726,7 +744,7 @@ class TvPlayerActivity : ComponentActivity() {
             val item = runCatching { repo.getMedia(mediaId) }.getOrNull()
             if (item == null) {
                 loading = false
-                toast = "找不到该媒体"
+                toastError("找不到该媒体")
                 return@lifecycleScope0
             }
             // 查 source token 构造 Emby header —— 第二个 Emby 源严格鉴权需要 X-Emby-Authorization
@@ -769,7 +787,7 @@ class TvPlayerActivity : ComponentActivity() {
         // 与手机端同一守卫：空地址喂给播放器只会得到一个看不懂的 IO 错误
         if (item.uri.isBlank()) {
             loading = false
-            toast = "该条目没有可播放地址（可能需要在详情页重新加载）"
+            toastError("该条目没有可播放地址（可能需要在详情页重新加载）")
             return
         }
         titleText = displayTitle(item)
@@ -859,7 +877,7 @@ class TvPlayerActivity : ComponentActivity() {
         }.fold(
             onSuccess = { it },
             onFailure = {
-                if (gen == playGeneration) toast = it.message ?: "云盘解析失败"
+                if (gen == playGeneration) toastError(it.message ?: "云盘解析失败")
                 null
             }
         )
@@ -892,7 +910,7 @@ class TvPlayerActivity : ComponentActivity() {
             return
         }
         if (pos > 600_000L) {
-            toast = "片头位置超过 10 分钟，请回退到片头附近再设置"
+            toastError("片头位置超过 10 分钟，请回退到片头附近再设置")
             return
         }
         if (pos < 1_000L) {
@@ -908,7 +926,7 @@ class TvPlayerActivity : ComponentActivity() {
         workScope.launch {
             val ok = runCatching { repo.setIntroSkip(seriesKey, ms) }.getOrDefault(false)
             if (!ok) {
-                toast = "未找到该剧的剧集信息，设置失败"
+                toastError("未找到该剧的剧集信息，设置失败")
                 return@launch
             }
             introSkipMs = ms
@@ -1246,6 +1264,47 @@ class TvPlayerActivity : ComponentActivity() {
         tick++
     }
 
+    /** 错误类提示走 4 秒：文案长、用户还要按它决定下一步（换线路 / 查网络） */
+    private fun toastError(msg: String) {
+        toastLong = true
+        toast = msg
+    }
+
+    // ---------- 可聚焦进度条（步进预览 seek） ----------
+
+    /** 进度层展开时按 ↑ 进入聚焦态：从当前播放位置开始步进预览 */
+    private fun enterProgressSeek() {
+        val p = player ?: return
+        progressSeekMode = true
+        previewPositionMs = p.currentPosition.coerceIn(0L, p.duration.coerceAtLeast(0L))
+        seekHint = "进度条步进 · 左右 ±10 秒 上下 ±60 秒 · OK 确认"
+        tick++
+    }
+
+    /** 步进只改预览落点，不真正 seek：位置文本与轨道实时反映预览位置（OK 才落点） */
+    private fun stepProgressSeek(delta: Long) {
+        val p = player ?: return
+        val dur = p.duration
+        if (dur <= 0L) return
+        previewPositionMs = (previewPositionMs + delta).coerceIn(0L, dur)
+        tick++
+    }
+
+    /** OK 确认：把预览落点真正 seek 过去并退出聚焦态 */
+    private fun confirmProgressSeek() {
+        player?.seekTo(previewPositionMs)
+        progressSeekMode = false
+        seekHint = null
+        tick++
+    }
+
+    /** 返回键退出聚焦态：放弃预览落点，进度层保持展开 */
+    private fun exitProgressSeek() {
+        progressSeekMode = false
+        seekHint = null
+        tick++
+    }
+
     private fun togglePlayPause() {
         val p = player ?: return
         if (p.isPlaying) p.pause() else p.play()
@@ -1288,6 +1347,23 @@ class TvPlayerActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
 
+        // 可聚焦进度条的聚焦态分支：方向键步进预览、OK 确认落点、返回键退出。
+        // 进入后普通态的「左右直接 seek / OK 暂停 / ↓ 呼工具栏」语义全部让位给步进预览；
+        // 长按依赖系统按键重复（ACTION_DOWN 连发），步进天然连续且自动加速。
+        if (progressSeekMode) {
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK -> { exitProgressSeek(); true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { stepProgressSeek(-10_000L); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { stepProgressSeek(10_000L); true }
+                KeyEvent.KEYCODE_DPAD_UP -> { stepProgressSeek(60_000L); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { stepProgressSeek(-60_000L); true }
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> { confirmProgressSeek(); true }
+                else -> super.dispatchKeyEvent(event)
+            }
+        }
+
         return when (event.keyCode) {
             KeyEvent.KEYCODE_BACK ->
                 if (overlayVisible) {
@@ -1299,6 +1375,16 @@ class TvPlayerActivity : ComponentActivity() {
                 } else {
                     super.dispatchKeyEvent(event)
                 }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                // 进度层展开且时长可用时 ↑ 聚焦进度条进入步进预览；普通态下 ↑ 本无落点
+                // （走 super 传给 Compose 根也无处可去），与 ↓ 呼出工具栏不冲突
+                if (overlayVisible && (player?.duration ?: 0L) > 0L) {
+                    enterProgressSeek()
+                    true
+                } else {
+                    super.dispatchKeyEvent(event)
+                }
+            }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 // 只呼出工具栏，二级菜单等用户在按钮上按确定再展开
                 toolbarOpen = true
@@ -1398,9 +1484,10 @@ class TvPlayerActivity : ComponentActivity() {
             handler.post(progressTicker)
         }
 
-        // 进度层 3 秒自动隐藏（工具栏另有一条 10 秒计时，见下）
+        // 进度层 3 秒自动隐藏（工具栏另有一条 10 秒计时，见下）。
+        // 步进预览中不隐藏：预览到一半进度层消失，「确认落点」就没了着落。
         LaunchedEffect(tick, toolbarOpen, panelTab, isPlaying) {
-            if (!toolbarOpen && overlayVisible && isPlaying) {
+            if (!toolbarOpen && overlayVisible && isPlaying && !progressSeekMode) {
                 delay(3_000L)
                 overlayVisible = false
             }
@@ -1416,11 +1503,12 @@ class TvPlayerActivity : ComponentActivity() {
             }
         }
 
-        // token 提示自动消失
+        // 提示自动消失：错误类文案长、还要用户按它决定下一步，4 秒；成功/回执 1.6 秒
         LaunchedEffect(toast) {
             if (toast != null) {
-                delay(1_600L)
+                delay(if (toastLong) 4_000L else 1_600L)
                 toast = null
+                toastLong = false
             }
         }
         LaunchedEffect(seekHint) {
@@ -1503,10 +1591,12 @@ class TvPlayerActivity : ComponentActivity() {
             ) {
                 TvProgressBar(
                     title = titleText,
-                    position = positionMs,
+                    // 步进预览中位置文本与轨道实时反映预览落点（不真正 seek）
+                    position = if (progressSeekMode) previewPositionMs else positionMs,
                     duration = durationMs,
                     playing = isPlaying,
-                    buffering = bufferHint
+                    buffering = bufferHint,
+                    seekMode = progressSeekMode
                 )
             }
 
@@ -1688,7 +1778,9 @@ private fun TvProgressBar(
     position: Long,
     duration: Long,
     playing: Boolean,
-    buffering: String?
+    buffering: String?,
+    /** 进度条聚焦态：轨道挂 tvFocusRing 焦点描边，提示行换成步进按键说明 */
+    seekMode: Boolean = false
 ) {
     val fraction = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
@@ -1719,27 +1811,41 @@ private fun TvProgressBar(
             )
         }
 
-        // 进度轨道：已播部分高亮
+        // 进度轨道：已播部分高亮。轨道本体只有 4dp 高，挂不下焦点描边，
+        // 包一层 20dp 的容器让 tvFocusRing（与全项目焦点环同一支白线）有落点；
+        // 非聚焦态多出的 16dp 留白不显眼，视觉仍以 4dp 细轨为主。
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .clip(Radius.Pill)
-                .background(Color.White.copy(alpha = 0.26f))
+                .height(20.dp)
+                .then(if (seekMode) Modifier.tvFocusRing(true, radius = 10.dp) else Modifier),
+            contentAlignment = Alignment.CenterStart
         ) {
             Box(
                 Modifier
-                    .fillMaxWidth(fraction)
+                    .fillMaxWidth()
                     .height(4.dp)
                     .clip(Radius.Pill)
-                    .background(AppColors.Brand)
-            )
+                    .background(Color.White.copy(alpha = 0.26f))
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .height(4.dp)
+                        .clip(Radius.Pill)
+                        .background(AppColors.Brand)
+                )
+            }
         }
 
         Text(
             // 缓冲提示优先占这一行：它旁边的进度条停着不动，配上「下载 X MB/s」才知道是在等数据、
             // 还是网速追不上码率。字体用主题品牌色，和进度条已播部分同一支色。
-            text = buffering ?: if (playing) "播放中 · OK 暂停 · ↓ 功能" else "已暂停 · OK 继续 · ↓ 功能",
+            text = buffering ?: when {
+                seekMode -> "步进预览中 · OK 确认落点 · 返回取消"
+                playing -> "播放中 · OK 暂停 · ↓ 功能 · ↑ 步进"
+                else -> "已暂停 · OK 继续 · ↓ 功能 · ↑ 步进"
+            },
             color = if (buffering != null) AppColors.Brand else Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (buffering != null) FontWeight.SemiBold else FontWeight.Normal

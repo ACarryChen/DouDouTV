@@ -87,6 +87,7 @@ import com.chen.doudoutv.ui.FocusPulse
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.components.GradientBake
 import com.chen.doudoutv.ui.components.argbWithAlpha
+import com.chen.doudoutv.ui.components.bakedColorKey
 import com.chen.doudoutv.ui.components.continueTitle
 import com.chen.doudoutv.ui.components.episodeLabel
 import com.chen.doudoutv.ui.components.PosterArt
@@ -131,7 +132,7 @@ internal fun TvHeroSeamFade(ambient: Color, modifier: Modifier = Modifier) {
                 val argb = seam.toArgb()
                 val w = size.width
                 val total = size.height + SEAM_FADE_DEPTH.toPx()
-                val img = bake.image(w, total, seam) { cv ->
+                val img = bake.image(w, total, bakedColorKey(seam)) { cv ->
                     cv.drawRect(
                         0f, 0f, w, total,
                         Paint().apply {
@@ -320,14 +321,15 @@ internal fun TvHero(
         Box(
             Modifier
                 .fillMaxSize()
-                // drawWithCache 订阅缓存块里读到的 state：着陆色混色的 600ms 里逐帧重烘，
-                // 稳态下一帧也不重烘，只把上一张图再铺一次。
+                // drawWithCache 订阅缓存块里读到的 state：着陆色混色的 600ms 里按量化 key 重烘
+                // （每 2~3 帧一次，帧间偏差 ≤2/255 肉眼不可辨），稳态下一帧也不重烘，
+                // 只把上一张图再铺一次。
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
                     val landing = heroLandingColor(blended())
                     val argb = landing.toArgb()
-                    val overlay = overlayBake.image(w, h, landing) { cv ->
+                    val overlay = overlayBake.image(w, h, bakedColorKey(landing)) { cv ->
                         cv.drawRect(
                             0f, 0f, w, h,
                             Paint().apply {

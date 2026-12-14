@@ -42,6 +42,12 @@ import com.chen.doudoutv.ui.theme.AppColors
 /** 玻璃底栏的一格：图标 + 文字 */
 data class GlassTabItem(val label: String, val icon: ImageVector)
 
+// 形状全是静态常量：RoundedCornerShape 不依赖任何状态，提到组合外后，
+// 重组（切 tab、选中态翻转）不再重建形状对象
+private val BarShape = RoundedCornerShape(17.dp)
+private val CellShape = RoundedCornerShape(13.dp)
+private val FabShape = RoundedCornerShape(17.dp)
+
 // 滚动内容需避让底栏高度 50dp 与底部留白 24dp。
 val GlassBarClearance: Dp = 74.dp
 
@@ -109,6 +115,15 @@ fun Modifier.glassBackdropCapture(
  *   ② 暗底 20%（压不下去，压暗就变成一块黑玻璃）；
  *   ③ 磨砂白 9% —— 磨砂是往上调的；
  *   ④ 斜向镜面扫光 + 顶边高光描边。
+ *
+ * 手机端保留真模糊的决策：离屏录制只取页面底部 160dp 一条（≈2MB 纹理），录制在
+ * draw 阶段完成（[glassBackdropCapture] 的 drawWithContent / ① 层的 drawBehind），
+ * 全程不读组合状态 → 内容静止时这一层既不重组也不重绘；滚动时每帧的重录+高斯
+ * 都走 RenderEffect 硬件路径（API 31+），GPU 成本可控。这是手机端「性能好也把
+ * 质感做足」的核心取舍点，blur 不降级。TV 端由 isTelevision 分支规避：弱 GPU 上
+ * 常驻元素的每帧 RenderEffect 是帧预算杀手，TV 布局根本不组合本组件
+ * （TvSharedComponents 走实底栏），两端的画质档位由入口分岔而不是组件内降级。
+ * API < 31 的旧设备在 [GlassSurface] 内回落半透明底色（blur 修饰符本身空操作）。
  */
 @Composable
 private fun GlassSurface(
@@ -185,7 +200,7 @@ fun GlassIconButton(
     val brand = AppColors.Brand
     val brandSoft = AppColors.BrandSoft
     GlassSurface(
-        shape = RoundedCornerShape(17.dp),
+        shape = FabShape,
         backdrop = backdrop,
         modifier = modifier
             .size(50.dp)
@@ -227,11 +242,10 @@ fun GlassTabBar(
 ) {
     val brand = AppColors.Brand
     val brandSoft = AppColors.BrandSoft
-    val barShape = RoundedCornerShape(17.dp)
-    val cellShape = RoundedCornerShape(13.dp)
+
 
     GlassSurface(
-        shape = barShape,
+        shape = BarShape,
         backdrop = backdrop,
         modifier = modifier.height(50.dp)
     ) {
@@ -261,7 +275,7 @@ fun GlassTabBar(
                             Modifier
                                 .fillMaxSize()
                                 .padding(vertical = 6.dp)
-                                .clip(cellShape)
+                                .clip(CellShape)
                                 .background(brand.copy(alpha = 0.14f))
                         )
                     }

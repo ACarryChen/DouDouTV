@@ -237,10 +237,12 @@ fun PhoneApp(vm: LibraryViewModel) {
                                 typeId = target.typeId,
                                 typeName = target.typeName,
                                 onBack = goBack,
-                                onOpenDetail = { vod ->
+                                onOpenDetail = { vod, onDone ->
                                     scope.launch {
                                         val entity = vm.insertBrowseVod(target.sourceId, vod)
+                                        // 落库完成（无论是否拿到实体）都回调，列表页的行内 loading 态据此解除
                                         if (entity != null) push(PhoneRoute.Detail(entity.id))
+                                        onDone()
                                     }
                                 },
                                 vm = vm

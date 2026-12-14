@@ -3,6 +3,7 @@ package com.chen.doudoutv
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.memory.MemoryCache
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import com.chen.doudoutv.core.AppIcon
@@ -97,6 +98,17 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
             .crossfade(!isTelevision())
             .components { add(PicHeaderInterceptor()) }
             .okHttpClient(client)
+            // 内存缓存默认占可用内存 25%，TV 低内存设备（1~2GB、系统占大半）下会挤压
+            // 播放器缓冲和 Compose 位图；海报流以小图为主，下调到 15% 依然够用
+            .memoryCache(
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.15)
+                    .build()
+            )
+            // 不透明位图用 RGB_565 省一半内存；带透明通道的海报/角标自动回退 ARGB_8888，视觉无损
+            .allowRgb565(true)
+            // 豆瓣/网盘图床的缓存头普遍不规范（no-cache / max-age=0），忽略之避免海报频繁回源
+            .respectCacheHeaders(false)
             .build()
     }
 

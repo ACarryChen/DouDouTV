@@ -1,9 +1,10 @@
 package com.chen.doudoutv.ui.tv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,10 +46,11 @@ import com.chen.doudoutv.ui.PrecomposeWindow
 import com.chen.doudoutv.ui.ReturnSpot
 import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
+import com.chen.doudoutv.ui.tv.tvFocusRing
 
 /**
  * TV 端聚合网盘搜索资源列表页。
- * 纯文本横向列表（无封面），焦点行有品牌色半透明背景 + 2dp 描边。
+ * 纯文本横向列表（无封面），焦点视觉统一走 tvFocusRing（白描边 + 品牌色淡底）。
  */
 @Composable
 fun TvCategoryListScreen(
@@ -88,7 +90,22 @@ fun TvCategoryListScreen(
                 .padding(bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+            // 返回键走项目焦点规范（tvFocusRing），不用 material3 IconButton 的默认涟漪
+            val backInteraction = remember { MutableInteractionSource() }
+            val backFocused by backInteraction.collectIsFocusedAsState()
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (backFocused) AppColors.Brand.copy(alpha = 0.14f) else Color.Transparent,
+                        CircleShape
+                    )
+                    .tvFocusRing(backFocused, radius = 21.dp)
+                    .clickable(interactionSource = backInteraction, indication = null) { onBack() }
+                    .focusable(interactionSource = backInteraction),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = AppColors.TextPrimary)
             }
             Spacer(Modifier.size(14.dp))
@@ -132,10 +149,9 @@ fun TvCategoryListScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)
                 ) {
-                    itemsIndexed(list, key = { _, vod -> vod.vodId }) { idx, vod ->
+                    itemsIndexed(list, key = { _, vod -> vod.vodId }) { _, vod ->
                         TvCategoryRowItem(
                             vod = vod,
-                            isFirst = idx == 0,
                             onClick = { onOpenDetail(vod) }
                         )
                     }
@@ -148,29 +164,26 @@ fun TvCategoryListScreen(
 @Composable
 private fun TvCategoryRowItem(
     vod: TvBoxClient.Vod,
-    isFirst: Boolean,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(isFirst) }
+    // 焦点视觉统一走 tvFocusRing（白描边），不再自造 2dp 品牌色描边；
+    // 也没有首行假焦点 —— 视觉选中必须和真焦点同源（interaction 状态），否则
+    // 「看着选中了、按键却没反应」。品牌淡底保留作为行级选中提示。
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 color = if (focused) AppColors.Brand.copy(alpha = 0.14f) else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
-            .border(
-                width = 2.dp,
-                color = if (focused) AppColors.Brand.copy(alpha = 0.5f) else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .padding(horizontal = 2.dp, vertical = 2.dp),
+            .tvFocusRing(focused, radius = 10.dp)
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .focusable(interactionSource = interaction)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(

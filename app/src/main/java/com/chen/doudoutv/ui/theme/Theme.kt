@@ -57,9 +57,27 @@ object AppColors {
     val Brand: Color
         @Composable get() = LocalPalette.current.brandFor(lightOn())
 
-    /** 品牌渐变顶色与弱强调色，和主色保持同档对比。 */
+    /**
+     * 品牌渐变顶色与弱强调色：[ButtonMaterial.primaryStops] 的顶端受光档，
+     * 同时充当选中 tab 图标、chip/链接文字这类弱强调前景。
+     * 取值要在「比主色亮一档」与「底色上可读」之间平衡，浅暗两档分开派生。
+     */
     val BrandSoft: Color
-        @Composable get() = Brand
+        @Composable get() {
+            val palette = LocalPalette.current
+            return if (lightOn()) {
+                // 浅色底浅，从主色向白派生受光顶色（与渐变底档 lerp 黑 16% 对称成三档）。
+                // 不直接用色板 brandSoft：violet 的 brandSoft(#EADDF0) 是 primaryContainer
+                // 容器色（近白），做浅底文字 / 白字渐变顶色不可读。
+                lerp(palette.brand, Color.White, 0.20f)
+            } else {
+                // 暗色底深，弱强调取色板亮档保证对比：violet 有独立 brandSoft(#EADDF0，
+                // 对深底约 11:1)；其余色板 brandDark 默认回落 brandSoft、暗色主色同值，
+                // 顶色会与主色重合导致渐变无受光层次，统一向白提亮 15% 拉开三档。
+                val soft = palette.brandSoft
+                if (soft == palette.brandFor(false)) lerp(soft, Color.White, 0.15f) else soft
+            }
+        }
 
     /** 品牌实底上的文字/图标色。 */
     val OnBrand: Color

@@ -92,6 +92,7 @@ import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.player.DownloadMeter
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
 import com.chen.doudoutv.ui.detail.fmtIntroMs
+import com.chen.doudoutv.ui.player.PlayerPillBackground
 import com.chen.doudoutv.ui.player.SkipJumpController
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.DouDouTvTheme
@@ -145,7 +146,40 @@ class PhonePlayerActivity : ComponentActivity() {
     private lateinit var prefs: SharedPreferences
 
     private var titleState by mutableStateOf("")
-    private var toastState by mutableStateOf<String?>(null)
+
+    /** 当前正在显示的 toast（PlayerScreen 顶部条）；单条消息结构见文件尾 [ToastMsg] */
+    private var toastState by mutableStateOf<ToastMsg?>(null)
+
+    /** 排队中的 toast：当前条目（尤其错误）显示完才轮显下一条，避免互相覆盖 */
+    private val toastQueue = ArrayDeque<ToastMsg>()
+
+    /**
+     * 发一条 toast：错误类优先（可打断正在显示的普通提示，被顶掉的原提示排回队首，不丢），
+     * 其余一律排队尾；队列内做同文本去重，防倒计时类高频消息积压。
+     * 全部调用点都在主线程，队列无并发。
+     */
+    private fun showToast(text: String, isError: Boolean = false) {
+        val cur = toastState
+        when {
+            cur == null -> toastState = ToastMsg(text, isError)
+            isError && !cur.isError -> {
+                toastQueue.addFirst(cur)
+                toastState = ToastMsg(text, true)
+            }
+            else -> {
+                toastQueue.removeAll { it.text == text }
+                toastQueue.addLast(ToastMsg(text, isError))
+            }
+        }
+    }
+
+    /**
+     * 直接替换/清除当前显示的提示（不排队）：「即将跳过片尾 N 秒」这类每秒自刷新的
+     * 滚动文本专用；传 null 清除当前提示并立即轮显队列下一条。
+     */
+    private fun setToastNow(text: String?) {
+        toastState = text?.let { ToastMsg(it, false) } ?: toastQueue.removeFirstOrNull()
+    }
 
     /**
      * 装载态：进入播放器到首帧上屏、以及每次切集到新一集首帧之间为 true。
@@ -307,12 +341,21 @@ class PhonePlayerActivity : ComponentActivity() {
 
         setContent {
             DouDouTvTheme {
-                // toast 显示 2.5 秒后自动消失，不再常驻画面
+                // toast 队列驱动：当前条目显示完自动轮显队列下一条；
+                // 错误类停留更久（3.5s），保证「错误显示完才轮到下一条」，不被后续成功消息冲掉
                 LaunchedEffect(toastState) {
-                    if (toastState != null) {
-                        delay(2_500L)
-                        toastState = null
+                    val cur = toastState ?: return@LaunchedEffect
+                    delay(if (cur.isError) 3_500L else 2_500L)
+                    while (true) {
+                        val next = toastQueue.removeFirstOrNull()
+                        if (next == null) break
+                        if (next != cur) {
+                            toastState = next
+                            return@LaunchedEffect
+                        }
+                        // 与刚显示完的同文本条目直接丢弃，避免同内容卡在同一帧没有计时器
                     }
+                    toastState = null
                 }
                 PlayerScreen(
                     toast = toastState,
@@ -423,7 +466,7 @@ class PhonePlayerActivity : ComponentActivity() {
             val repo = MediaRepository(this@PhonePlayerActivity)
             val item = repo.getMedia(mediaId)
             if (item == null) {
-                toastState = "条目不存在"
+                showToast("条目不存在", isError = true)
                 return@launch
             }
             // 提前从 Room 查 source token 构造 header —— 第二个 Emby 源严格鉴权需要 X-Emby-Authorization
@@ -446,6 +489,8 @@ class PhonePlayerActivity : ComponentActivity() {
      * 这里只处理倍速、字幕、比例、上下集、选集这些额外功能。
      */
     private fun bindController(view: PlayerView) {
+        // 胶囊底品牌化：controller 布局 inflate 完就替换，让 doudou_pill_bg 的焦点色随色板走
+        PlayerPillBackground.applyTo(view)
         titleView = view.findViewById(R.id.doudou_title)
         speedView = view.findViewById(R.id.doudou_speed)
         aspectView = view.findViewById(R.id.doudou_aspect)
@@ -881,7 +926,7 @@ class PhonePlayerActivity : ComponentActivity() {
                 }
                 return
             }
-            toastState = msg
+            showToast(msg, isError = true)
         }
 
         override fun onPlayerRebuild(newPlayer: Player) {
@@ -910,7 +955,7 @@ class PhonePlayerActivity : ComponentActivity() {
         forceRefresh: Boolean = false
     ) {
         if (item.uri.isBlank()) {
-            toastState = "该条目没有可播放地址（可能需要在详情页重新加载）"
+            showToast("该条目没有可播放地址（可能需要在详情页重新加载）", isError = true)
             return
         }
         finishLongPress()
@@ -1001,7 +1046,7 @@ class PhonePlayerActivity : ComponentActivity() {
                         return
                     }
                     if (handleDeadStatusRetry(p, error)) return
-                    toastState = translatePlayerError(error)
+                    showToast(translatePlayerError(error), isError = true)
                 }
             })
 
@@ -1018,7 +1063,7 @@ class PhonePlayerActivity : ComponentActivity() {
     /**
      * 解析播放地址：云盘 scheme 与 http(s) 直链统一交给 [MediaRepository.resolveTvBoxPlayUrl]
      * （直链也会先问 spider，失败/超时自动回退原地址）；非 TVBox 来源原样返回。
-     * @param gen 本次装载的代数，与被取代的旧装载对不上就不写 [toastState]
+     * @param gen 本次装载的代数，与被取代的旧装载对不上就不发 toast
      * @param forceRefresh true 表示死链重试：丢弃解析缓存并强制刷新云盘分享令牌
      * @return 解析结果（URL + headers）；解析失败返回 null
      */
@@ -1033,7 +1078,7 @@ class PhonePlayerActivity : ComponentActivity() {
             onSuccess = { it },
             onFailure = {
                 val msg = it.message ?: "云盘解析失败"
-                if (gen == playGeneration) toastState = msg
+                if (gen == playGeneration) showToast(msg, isError = true)
                 null
             }
         )
@@ -1153,11 +1198,11 @@ class PhonePlayerActivity : ComponentActivity() {
             return
         }
         if (pos > 600_000L) {
-            toastState = "片头位置超过 10 分钟，请回退到片头附近再设置"
+            showToast("片头位置超过 10 分钟，请回退到片头附近再设置", isError = true)
             return
         }
         if (pos < 1_000L) {
-            toastState = "等画面播到片头结尾时再按"
+            showToast("等画面播到片头结尾时再按", isError = true)
             return
         }
         saveIntroSkip(cur.seriesKey, pos)
@@ -1186,8 +1231,7 @@ class PhonePlayerActivity : ComponentActivity() {
         prefs.edit().putLong(outroKey(seriesKey), safePos).apply()
         outroPositionMs = safePos
         updateIntroButton()
-        toastState = if (safePos > 0L) "已设置片尾 ${fmtIntroMs(safePos)}（全剧生效）"
-        else "已清除片尾设置"
+        showToast(if (safePos > 0L) "已设置片尾 ${fmtIntroMs(safePos)}（全剧生效）" else "已清除片尾设置")
     }
 
     /** 写片头时长到剧集壳行（0=清除），成功后刷新按钮文案 */
@@ -1197,14 +1241,13 @@ class PhonePlayerActivity : ComponentActivity() {
                 MediaRepository(this@PhonePlayerActivity).setIntroSkip(seriesKey, ms)
             }.getOrDefault(false)
             if (!ok) {
-                toastState = "未找到该剧的剧集信息，设置失败"
+                showToast("未找到该剧的剧集信息，设置失败", isError = true)
                 return@launch
             }
             introSkipMs = ms
             introLoadedKey = seriesKey
             updateIntroButton()
-            toastState = if (ms > 0L) "已设置跳过片头 ${fmtIntroMs(ms)}（全剧生效）"
-            else "已清除片头设置"
+            showToast(if (ms > 0L) "已设置跳过片头 ${fmtIntroMs(ms)}（全剧生效）" else "已清除片头设置")
         }
     }
 
@@ -1230,7 +1273,7 @@ class PhonePlayerActivity : ComponentActivity() {
                 )
                 if (jump != null) {
                     p.seekTo(jump)
-                    toastState = "已跳过片头"
+                    showToast("已跳过片头")
                 }
                 // 跳过片尾：用户设的是绝对时间点 outroPositionMs，
                 // 播到 outroPositionMs - 5s 开始顶部倒计时提示，播到 outroPositionMs 切下一集；每集只切一次。
@@ -1245,18 +1288,18 @@ class PhonePlayerActivity : ComponentActivity() {
                         when {
                             curPos < leadStart -> if (outroCountdownId == cur.id) {
                                 outroCountdownId = -1L
-                                if (toastState?.startsWith("即将跳过片尾") == true) toastState = null
+                                if (toastState?.text?.startsWith("即将跳过片尾") == true) setToastNow(null)
                             }
                             curPos < outroPos -> {
                                 outroCountdownId = cur.id
                                 val remainToPos = outroPos - curPos
-                                toastState = "即将跳过片尾 ${(remainToPos + 999) / 1000}秒"
+                                setToastNow("即将跳过片尾 ${(remainToPos + 999) / 1000}秒")
                             }
                             else -> if (outroCountdownId == cur.id && outroFiredId != cur.id) {
                                 outroFiredId = cur.id
                                 outroCountdownId = -1L
                                 playNext()
-                                toastState = null
+                                setToastNow(null)
                             }
                         }
                     }
@@ -1369,7 +1412,7 @@ class PhonePlayerActivity : ComponentActivity() {
                             return
                         }
                         if (handleDeadStatusRetry(np, error)) return
-                        toastState = translatePlayerError(error)
+                        showToast(translatePlayerError(error), isError = true)
                     }
                 })
                 np
@@ -1860,9 +1903,14 @@ class PhonePlayerActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (screenLocked && keyCode != KeyEvent.KEYCODE_BACK &&
-            keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN
-        ) return true
+        // 锁定态吞掉除音量键外的全部按键：物理 BACK 也不能穿透退出播放器（否则锁屏形同虚设）；
+        // BACK 额外给一次「控制已锁定」轻提示 —— 同文本不触发重组，提示在屏期间连按不会刷屏
+        if (screenLocked && keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+            keyCode != KeyEvent.KEYCODE_VOLUME_DOWN
+        ) {
+            if (keyCode == KeyEvent.KEYCODE_BACK) showToast("控制已锁定")
+            return true
+        }
         val controllerVisible = playerView?.isControllerFullyVisible == true
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -1905,6 +1953,9 @@ class PhonePlayerActivity : ComponentActivity() {
     }
 }
 
+/** 单条 toast 消息：isError 区分错误类（分优先级轮显、显示时长分档）；data 级 equals 让同文本消息不重置在屏计时 */
+private data class ToastMsg(val text: String, val isError: Boolean)
+
 private fun fmtTime(ms: Long): String {
     val total = (ms / 1000L).coerceAtLeast(0L)
     val h = total / 3600
@@ -1925,7 +1976,7 @@ private data class TrackOption(
 @UnstableApi
 @Composable
 private fun PlayerScreen(
-    toast: String?,
+    toast: ToastMsg?,
     seekPreview: String?,
     buffering: String?,
     longPressSpeed: Boolean,
@@ -1983,8 +2034,8 @@ private fun PlayerScreen(
             }
         }
 
-        if (!toast.isNullOrBlank()) {
-            // toast 显示在视频上部，外层 2.5 秒后自动清除
+        if (toast != null) {
+            // toast 显示在视频上部，外层显示完自动轮显队列下一条；错误类用警告橙区分通道
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -1992,7 +2043,11 @@ private fun PlayerScreen(
                     .background(Color.Black.copy(alpha = 0.72f), Radius.Md)
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
-                Text(toast, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    toast.text,
+                    color = if (toast.isError) AppColors.Warn else Color.White,
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         }
 

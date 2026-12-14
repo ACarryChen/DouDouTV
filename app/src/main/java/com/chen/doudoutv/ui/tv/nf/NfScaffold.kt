@@ -220,6 +220,9 @@ class NfChromeState {
     /** 顶栏 tab 管理弹窗开关（过滤图标点开） */
     var openTabManager by mutableStateOf(false)
 
+    /** tab 管理弹窗入口按钮（顶栏过滤图标）的焦点锚点：弹窗关闭后焦点归还到这里 */
+    val tabManagerEntry = FocusRequester()
+
     /**
      * 顶栏 tab 配置版本号：保存后 +1，驱动可见 tab 列表重算。
      * 顺序/隐藏存在 Prefs 里不是快照态，光改 Prefs 不会触发重组，靠这个版本号把顶栏叫醒。
@@ -299,7 +302,21 @@ private fun NfScopeDrawerHost(
     onTab: (NfTab) -> Unit,
     onManageSources: () -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
     var manageLinesSourceId by remember { mutableStateOf<Long?>(null) }
+    // 关闭 tab 管理弹窗：焦点归还打开它的入口按钮（顶栏过滤图标）。
+    // 参照 NfMineScreen 切源确认的归还做法 —— 弹窗窗口要先卸掉，requester 才重新
+    // 挂得上下层那个按钮，直接 requestFocus 会打空；落不上去再等一帧补抢一次。
+    fun closeTabManager() {
+        chrome.openTabManager = false
+        coroutineScope.launch {
+            withFrameNanos { }
+            if (!tvMoveFocus(chrome.tabManagerEntry)) {
+                delay(140)
+                tvMoveFocus(chrome.tabManagerEntry)
+            }
+        }
+    }
     if (chrome.openScopeDrawer) {
         NfScopeDrawer(
             sources = scope.sources,
@@ -332,17 +349,20 @@ private fun NfScopeDrawerHost(
     }
     if (chrome.openTabManager) {
         NfTabManagerDialog(
-            onDismiss = { chrome.openTabManager = false },
+            onDismiss = { closeTabManager() },
             onSaved = {
                 chrome.navTabEpoch++
                 val hiddenNow = Prefs.navTabHidden()
                 val visibleNow = Prefs.navTabOrder()
                     .map { NfTab.valueOf(it) }
                     .filter { it.name !in hiddenNow }
-                // 当前页的 tab 被藏了才回退到第一颗可见的；设置页不受影响（齿轮不参与隐藏）。
-                // 当前页仍可见时也重切一次自己：栈底按新配置重排，被藏的首页不再留在返回链里
-                if (current != NfTab.Settings && visibleNow.isNotEmpty()) {
-                    onTab(if (current in visibleNow) current else visibleNow.first())
+                // 保存只更新 tab 列表，不动返回历史：当前页仍可见时不重切 —— 重切会走
+                // TvApp 的 tabStack 截断规则，把用户攒下的 tab 间返回链静默清空。
+                // 被藏 tab 的清理交给 tabStack / pop 里既有的 hidden 过滤，下次导航时兜住。
+                // 只有当前页的 tab 被删掉才必须换落点：切到用户顺序里的第一颗可见 tab；
+                // 设置页不受影响（齿轮不参与隐藏）。
+                if (current != NfTab.Settings && visibleNow.isNotEmpty() && current !in visibleNow) {
+                    onTab(visibleNow.first())
                 }
             }
         )
@@ -422,6 +442,7 @@ fun NfShellNav(
                     belowFocusRequester = config?.below,
                     tabFocus = chrome::tabOf,
                     scopeFocus = chrome.scopeFocus,
+                    tabManagerEntry = chrome.tabManagerEntry,
                     // 常驻顶栏服务所有页面：首页压在 Hero 上才钉白；
                     // 浅色下首页无来源时 HeroEmpty 是浅底，顶栏必须回黑字（钉白会糊）；
                     // 其他页面回到页面底上的模式色（浅色=深字）。
@@ -544,6 +565,7 @@ fun NfScaffold(
             belowFocusRequester = belowFocusRequester,
             tabFocus = chrome::tabOf,
             scopeFocus = chrome.scopeFocus,
+            tabManagerEntry = chrome.tabManagerEntry,
             onImage = onImage,
             modifier = barModifier.onFocusEvent {
                 chrome.navFocused = it.hasFocus

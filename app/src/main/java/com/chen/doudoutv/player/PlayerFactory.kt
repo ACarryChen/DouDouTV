@@ -365,7 +365,12 @@ object PlayerFactory {
         // 原因：Range 拦截器会改写 "bytes=X-" 开区间请求，MKV/MP4 内嵌的 poster 图片
         // attachment 轨道数据可能不完整，ImageRenderer 拿到残缺数据 → BitmapFactory 解码失败
         // → ParserException → 播放器崩掉。作为视频播放器我们不需要渲染内嵌图片，直接移除。
+        // 解码器回退：硬解初始化失败（编码不被设备 MediaCodec 支持、codec 能力探测异常）时
+        // 自动换下一个可用解码器，与 fongmi 链路 ExoUtil#buildRenderersFactory 同口径。
+        // app 未引入任何扩展渲染器依赖，无需再开 EXTENSION_RENDERER_MODE；
+        // DolbyVisionOutputPolicy 是 fongmi 设置项（DecodeSetting），app 端没有对应设置不跟。
         val defaultFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
         val renderersFactory = RenderersFactory { handler, videoRendererEventListener, audioRendererEventListener, textRendererOutput, metadataRendererOutput ->
             defaultFactory.createRenderers(
                 handler,

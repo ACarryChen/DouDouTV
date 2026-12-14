@@ -11,11 +11,16 @@ import androidx.compose.ui.unit.IntSize
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,16 +42,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -62,7 +74,15 @@ import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+
+/**
+ * 手机端 Hero（轮播）的实际高度。
+ * ⚠️ HomeScreen 的 HeroEmpty 占位必须引用同一个值（HomeScreen.kt 侧改动由另一任务接入），
+ * 否则首页在「加载中（占位）/ 内容（本组件）」之间切换时会上下跳版。
+ */
+val HeroHeight = 460.dp
 
 /**
  * 首页顶部大图轮播（Netflix「精选」区）。16:9 剧照铺满、渐变压暗沉入页面底色；
@@ -71,6 +91,9 @@ import kotlinx.coroutines.withContext
  * 分层：第 1 层 HorizontalPager（背景图+遮罩，跟着滑动）；第 2 层文字（标题/年份评分/
  * 按钮）挂在 Pager 外，按 currentPage 用 AnimatedContent 淡出→淡入，不整块横移；
  * 第 3 层分页圆点同样挂在 Pager 外固定位置，只切高亮不位移。
+ *
+ * 交互让路（手机端）：用户与首页交互（滚动列表、拖动/按压 Hero）期间自动轮播与
+ * Ken Burns 都冻结计时，连续空闲 3 秒后恢复；用户手动翻页动画本身不受影响。
  */
 @Composable
 fun HeroBanner(
@@ -80,18 +103,64 @@ fun HeroBanner(
     onPlay: (MediaEntity) -> Unit,
     /** 刮削海报覆盖表（mediaId -> TMDB 横板/竖板）：轮播图优先展示刮削那份高清海报 */
     scrapedArts: Map<Long, String> = emptyMap(),
+    /**
+     * 首页交互信号（手机端）：用户正在滚动首页列表时为 true。
+     * 由调用方从列表 state 派生（如 derivedStateOf { listState.isScrollInProgress }）；
+     * 传 null 时只感知 Hero 自己的拖动与按压。
+     */
+    homeInteracting: State<Boolean>? = null,
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
 
     val pagerState = rememberPagerState(pageCount = { items.size })
 
+    // ================= 交互感知 =================
+    // 用户拖动 Pager：collectIsDraggedAsState 只收手势 Drag，程序化 animateScrollToPage
+    // 不经过 interactionSource，自动轮播不会把自己误判成「用户在交互」。
+    val pagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    // Hero 区域被手指按住（图面/播放/详情按钮）：mutableState 由 pointerInput 在手势
+    // 线程写入、下面 snapshotFlow 在快照里读——全程不进组合，按压不触发重组。
+    val heroPressed = remember { mutableStateOf(false) }
+    // 汇总的「用户正在交互」：三路信号都是 State 读，供 snapshotFlow 观察翻转。
+    val userInteracting: () -> Boolean = {
+        pagerDragged || heroPressed.value || (homeInteracting?.value ?: false)
+    }
+
+    // ================= 自动轮播（交互时暂停计时） =================
+    // snapshotFlow + collectLatest：交互一出现就取消「宽限/驻留」协程（计时清零），
+    // 交互消失后重建——先宽限 3 秒（期间再交互则重新取消），才恢复 6.5 秒驻留循环。
+    // 之前是裸 while+delay 强制轮播：用户滚动/翻看详情时背后照翻不误，会打断位置感。
     LaunchedEffect(items.size) {
         if (items.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(6_500)
-            val next = (pagerState.currentPage + 1) % items.size
-            pagerState.animateScrollToPage(next)
+        snapshotFlow(userInteracting).collectLatest { busy ->
+            if (busy) return@collectLatest
+            // 从交互恢复（或首次进入）的空闲宽限：连续 3 秒无交互才接管轮播
+            delay(3_000)
+            while (true) {
+                delay(6_500)
+                pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+            }
+        }
+    }
+
+    // ================= Ken Burns（手机版，缓慢推近） =================
+    // 与电视端 TvSharedComponents 同一套画法：Animatable + graphicsLayer 在 draw 阶段
+    // 读值（组合不重组），LinearEasing，半周期沿用电视端 HERO_DWELL_SECONDS * 2600ms 的
+    // 推近速率（电视 9s→23.4s、手机 6.5s→16.9s，每秒推近幅度一致）；幅度收窄为
+    // 1.0↔1.04（手机屏近，1.075 会显得呼吸过重）。交互暂停时 zoom 冻结在当前值，
+    // 恢复后接着走；换页（currentPage 变化）snapTo(1f) 重新起幅。
+    val heroZoom = remember { Animatable(1f) }
+    LaunchedEffect(pagerState.currentPage, items.size) {
+        if (isTv || items.size <= 1) return@LaunchedEffect
+        heroZoom.snapTo(1f)
+        val legMs = (6_500 * 2.6).toInt()
+        snapshotFlow(userInteracting).collectLatest { busy ->
+            if (busy) return@collectLatest
+            while (true) {
+                heroZoom.animateTo(1.04f, tween(legMs, easing = LinearEasing))
+                heroZoom.animateTo(1f, tween(legMs, easing = LinearEasing))
+            }
         }
     }
 
@@ -115,7 +184,18 @@ fun HeroBanner(
     Box(
         modifier
             .fillMaxWidth()
-            .height(if (isTv) 430.dp else 460.dp)
+            .height(if (isTv) 430.dp else HeroHeight)
+            // 按压感知：只观察不消费（requireUnconsumed=false + 不吃事件），
+            // 子组件的按钮点击、Pager 拖动手势完全不受影响
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    heroPressed.value = true
+                    // 抬起或手势被取消（拖出组件被父级接管）都视为交互结束
+                    waitForUpOrCancellation()
+                    heroPressed.value = false
+                }
+            }
     ) {
         // ================= 第 1 层：图 + 遮罩（唯一参与滑动的内容） =================
         HorizontalPager(
@@ -123,7 +203,8 @@ fun HeroBanner(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = items[page]
-            Box(Modifier.fillMaxSize()) {
+            // Ken Burns 放大后图像会溢出页面边界，裁在本页内，不挤相邻页
+            Box(Modifier.fillMaxSize().clipToBounds()) {
                 val art = scrapedArts[item.id]?.takeIf { it.isNotBlank() }
                     ?: item.backdropUrl.ifBlank { item.posterUrl }
                 if (art.isNotBlank()) {
@@ -133,7 +214,17 @@ fun HeroBanner(
                         model = art,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // Ken Burns：scale 只在 draw 阶段读 Animatable 值（GPU 合成），
+                            // 推近期间组合层零重组。电视端走 TvSharedComponents 自己的
+                            // Ken Burns，这里恒等不动。
+                            .graphicsLayer {
+                                if (!isTv) {
+                                    scaleX = heroZoom.value
+                                    scaleY = heroZoom.value
+                                }
+                            }
                     )
                     // 底边取色：allowHardware(false) 才拿得到可读像素；同参数请求命中
                     // Coil 内存缓存，不会重复下载。采完向底色压暗 —— 保住标题/按钮可读性

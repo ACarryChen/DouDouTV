@@ -82,12 +82,18 @@ private fun ambientColorOf(bitmap: Bitmap): Color {
     var g = 0L
     var b = 0L
     var n = 0L
-    val stepX = (bitmap.width / 24).coerceAtLeast(1)
+    // 逐像素 getPixel 每个点都是一趟 JNI 往返；取样带在 IO 线程上算，弱盒上整块批量读出
+    // 再遍历比逐点读快一个量级。取样点集合、遍历顺序与逐点版完全一致，结果不变。
+    val width = bitmap.width
+    val band = IntArray(width * (yTo - yFrom))
+    bitmap.getPixels(band, 0, width, 0, yFrom, width, yTo - yFrom)
+    val stepX = (width / 24).coerceAtLeast(1)
     var y = yFrom
     while (y < yTo) {
+        val row = (y - yFrom) * width
         var x = 0
-        while (x < bitmap.width) {
-            val p = bitmap.getPixel(x, y)
+        while (x < width) {
+            val p = band[row + x]
             r += android.graphics.Color.red(p)
             g += android.graphics.Color.green(p)
             b += android.graphics.Color.blue(p)

@@ -1,14 +1,17 @@
 package com.chen.doudoutv.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +43,7 @@ import com.chen.doudoutv.data.model.MediaKind
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Edge
 import com.chen.doudoutv.ui.theme.Lift
+import com.chen.doudoutv.ui.theme.Motion
 import com.chen.doudoutv.ui.theme.Radius
 
 // 卡片用到的形状与渐变都是常量：提到组合外，滚动时每张卡不必每次新建对象
@@ -55,9 +62,12 @@ private val PosterBottomScrim = Brush.verticalGradient(
  * 1) 2:3 竖版比例，圆角走 [Radius.Md] 档
  * 2) 静止态勾一道 1dp [Edge.Hairline] 亮边 —— 近黑底上投影读不出来，
  *    卡片和背景的分离只能靠描边和填充明度差，不挂投影也就不多一层 graphicsLayer
- * 3) 聚焦时轻微放大（1.09x）+ 品牌色描边 + 抬起投影 —— TV 遥控器可用性核心
+ * 3) 聚焦时轻微放大（1.09x）+ 品牌色描边 + 抬起投影 —— TV 遥控器可用性核心；
+ *    触摸端按压下沉到 0.97x（同一弹簧曲线，回应手指）
  * 4) 标题默认叠在海报底部渐变上（overlay 模式）；[titleBelow]=true 时标题移到海报下方，
  *    颜色跟随当前颜色模式（分类页网格用，对齐 TV 端口径）
+ * 5) 首次进入组合播一次入场（fade + 上浮 8dp，Motion.SLOW）；列表滚动回收复用
+ *    （rememberSaveable 恢复）不重播，滑动时不闪动画
  */
 @Composable
 fun PosterCard(
@@ -68,13 +78,20 @@ fun PosterCard(
     /** 已经刮过：左上角挂 TMDB 官方图标 + 评分（透明底，不衬黑块）；null = 没刮过 */
     scrapedRating: Double? = null,
     /** true = 标题放在海报下方（颜色跟随模式）；false = 标题叠在海报底部渐变上（默认） */
-    titleBelow: Boolean = false
+    titleBelow: Boolean = false,
+    /** 首次入场的交错下标：同屏多卡传列表下标可获 index%8*30ms 轻量错峰；默认 0 立即入场 */
+    entranceIndex: Int = 0
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.09f else 1f,
+        targetValue = when {
+            pressed -> 0.97f   // 触摸端按压下沉：比聚焦优先，直接回应手指
+            focused -> 1.09f   // TV 遥控聚焦放大（触摸端基本不触发）
+            else -> 1f
+        },
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = 420f
@@ -82,12 +99,35 @@ fun PosterCard(
         label = "poster_scale"
     )
 
+    // 首次入场：Animatable 初值按「已播过与否」分流——滚动回收复用（saveable 恢复）
+    // 时 entered 已为 true，Animatable 直接从 1f 起步，不重播也不闪一帧透明。
+    // alpha/translationY 都写在 graphicsLayer lambda 里，走 draw 阶段，播放期间零重组。
+    val entered = rememberSaveable { mutableStateOf(false) }
+    val entrance = remember { Animatable(if (entered.value) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!entered.value) {
+            entrance.animateTo(
+                1f,
+                tween(
+                    durationMillis = Motion.SLOW,
+                    delayMillis = entranceIndex.coerceIn(0, 7) * 30,
+                    easing = Motion.Ease
+                )
+            )
+            entered.value = true
+        }
+    }
+
     // 海报本体的公共 BoxModifier（titleBelow=false 时连标题一起包；true 时只包海报图）
     val posterBox: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .aspectRatio(2f / 3f)
-                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .graphicsLayer {
+                    alpha = entrance.value
+                    translationY = (1f - entrance.value) * 8.dp.toPx()
+                    scaleX = scale; scaleY = scale
+                }
                 .then(
                     if (focused) {
                         Modifier.shadow(

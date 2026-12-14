@@ -48,7 +48,7 @@
             android:paddingEnd="14dp"
             android:text="‹ 返回"
             android:textColor="@android:color/white"
-            android:textSize="13sp" />
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/doudou_title"
@@ -81,7 +81,7 @@
             android:contentDescription="快退 10 秒"
             android:padding="12dp"
             android:scaleType="centerInside"
-            android:src="@android:drawable/ic_media_rew"
+            android:src="@drawable/doudou_ic_rew"
             android:tint="@android:color/white" />
 
         <ImageButton
@@ -92,7 +92,7 @@
             android:contentDescription="播放/暂停"
             android:padding="22dp"
             android:scaleType="centerInside"
-            android:src="@android:drawable/ic_media_play"
+            android:src="@drawable/doudou_ic_play"
             android:tint="@android:color/white" />
 
         <ImageButton
@@ -103,7 +103,7 @@
             android:contentDescription="快进 30 秒"
             android:padding="12dp"
             android:scaleType="centerInside"
-            android:src="@android:drawable/ic_media_ff"
+            android:src="@drawable/doudou_ic_ff"
             android:tint="@android:color/white" />
     </LinearLayout>
 
@@ -132,7 +132,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@android:color/white"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
 
             <androidx.media3.ui.DefaultTimeBar
                 android:id="@+id/exo_progress"
@@ -147,7 +147,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@android:color/white"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
         </LinearLayout>
 
         <LinearLayout

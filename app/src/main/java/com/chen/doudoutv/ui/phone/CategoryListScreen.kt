@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,11 +58,13 @@ fun CategoryListScreen(
     typeId: String,
     typeName: String,
     onBack: () -> Unit,
-    onOpenDetail: (TvBoxClient.Vod) -> Unit,
+    onOpenDetail: (TvBoxClient.Vod, onDone: () -> Unit) -> Unit,
     vm: LibraryViewModel
 ) {
     var items by remember { mutableStateOf<List<TvBoxClient.Vod>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // 正在入库转详情的条目 vodId：点击即时给该行 loading 反馈，落库完成（onDone）后解除
+    var pendingVodId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // 返回详情页再重建时，LazyColumn 要站在离开时的位置，而不是每回都从顶部开始：
     // 同一个 sourceId + siteKey + typeId 三元组共用一份 ReturnSpot 记录，切到别的分类又切回来也保持
@@ -161,7 +164,17 @@ fun CategoryListScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)
                 ) {
                     items(stableList, key = { it.vodId }) { vod ->
-                        CategoryRowItem(vod = vod, onClick = { onOpenDetail(vod) })
+                        CategoryRowItem(
+                            vod = vod,
+                            busy = pendingVodId == vod.vodId,
+                            onClick = {
+                                // 已有条目在入库时忽略后续点击，避免连点叠加多个插入流程
+                                if (pendingVodId == null) {
+                                    pendingVodId = vod.vodId
+                                    onOpenDetail(vod) { pendingVodId = null }
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -184,54 +197,78 @@ private fun siteKeyToCloudName(siteKey: String): String {
 }
 
 @Composable
-private fun CategoryRowItem(vod: TvBoxClient.Vod, onClick: () -> Unit) {
+private fun CategoryRowItem(vod: TvBoxClient.Vod, busy: Boolean, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(AppColors.Bg)
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {
-        Text(
-            text = vod.name,
-            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        val metaParts = buildList {
-            if (vod.score > 0) add("★ ${"%.1f".format(vod.score)}")
-            if (vod.year > 0) add(vod.year.toString())
-            if (vod.typeName.isNotBlank()) add(vod.typeName)
-            if (vod.actors.isNotBlank() && vod.actors.length <= 40) add(vod.actors)
-        }
-        if (metaParts.isNotEmpty()) {
-            Row(
-                modifier = Modifier.padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // busy 时整列压暗：明确「这一条正在处理」，转圈放行尾不打乱文字排版
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer { alpha = if (busy) 0.45f else 1f }
             ) {
-                metaParts.forEachIndexed { i, part ->
-                    if (i > 0) Text("·", fontSize = 12.sp, color = AppColors.Hairline.copy(alpha = 0.8f))
-                    Text(
-                        text = part, fontSize = 12.sp,
-                        color = if (part.startsWith("★")) Color(0xFFFFB74D) else AppColors.TextSecondary,
-                        fontWeight = if (part.startsWith("★")) FontWeight.SemiBold else FontWeight.Normal
-                    )
+                Text(
+                    text = vod.name,
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val metaParts = buildList {
+                    if (vod.score > 0) add("★ ${"%.1f".format(vod.score)}")
+                    if (vod.year > 0) add(vod.year.toString())
+                    if (vod.typeName.isNotBlank()) add(vod.typeName)
+                    if (vod.actors.isNotBlank() && vod.actors.length <= 40) add(vod.actors)
+                }
+                if (metaParts.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        metaParts.forEachIndexed { i, part ->
+                            if (i > 0) Text("·", fontSize = 12.sp, color = AppColors.Hairline.copy(alpha = 0.8f))
+                            Text(
+                                text = part, fontSize = 12.sp,
+                                color = if (part.startsWith("★")) Color(0xFFFFB74D) else AppColors.TextSecondary,
+                                fontWeight = if (part.startsWith("★")) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+
+                if (vod.remarks.isNotBlank()) {
+                    val remarkColor = when {
+                        vod.remarks.contains("有效") || vod.remarks.contains("✅") -> Color(0xFF66BB6A)
+                        vod.remarks.contains("即将") || vod.remarks.contains("⚠️") -> Color(0xFFFFB74D)
+                        else -> AppColors.TextSecondary
+                    }
+                    Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = vod.remarks, fontSize = 12.sp, color = remarkColor, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-        }
 
-        if (vod.remarks.isNotBlank()) {
-            val remarkColor = when {
-                vod.remarks.contains("有效") || vod.remarks.contains("✅") -> Color(0xFF66BB6A)
-                vod.remarks.contains("即将") || vod.remarks.contains("⚠️") -> Color(0xFFFFB74D)
-                else -> AppColors.TextSecondary
-            }
-            Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = vod.remarks, fontSize = 12.sp, color = remarkColor, fontWeight = FontWeight.Medium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
+            if (busy) {
+                // 入库进行中的行内反馈：与页面顶部加载转圈同款控件，按行缩小
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = AppColors.Brand,
+                    modifier = Modifier
+                        .padding(start = 12.dp)
+                        .size(16.dp)
                 )
             }
         }
@@ -239,7 +276,7 @@ private fun CategoryRowItem(vod: TvBoxClient.Vod, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp)
+                .padding(horizontal = 18.dp)
                 .height(0.5.dp)
                 .background(AppColors.Hairline.copy(alpha = 0.4f))
         )

@@ -89,7 +89,11 @@ internal fun PhoneFilterBar(
                         ) {
                             Text(
                                 "${g.name}·${v.n}",
-                                fontSize = 11.sp,
+                                // 12sp：全局最小字号口径（原 11sp）。注意 BrandSoft 在浅色
+                                // 模式 ≈3.2:1（压 Brand@0.12 底），低于 AA 正文 4.5:1——
+                                // 此 chip 纯展示不可点，若要达标需换 TextSecondary 或调深
+                                // BrandSoft（涉及品牌视觉，未在本任务授权范围内改动）
+                                fontSize = 12.sp,
                                 color = AppColors.BrandSoft,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -191,23 +195,36 @@ internal fun PhoneFilterBar(
                 ) {
                     g.value.forEachIndexed { vi, v ->
                         val sel = (selected[gi] ?: 0) == vi
+                        // 触控层：视觉 pill 不动（内层自绘 ~27dp），点击区垂直撑满 48dp。
+                        // 宽度不外扩（随内容走）：相邻 pill 水平仍隔 7dp、组行之间隔 9dp，
+                        // 触控目标 ≥48dp 且互不重叠。clip 挂在外层，水波纹保持胶囊形。
                         Box(
                             Modifier
                                 .clip(Radius.Pill)
-                                .background(if (sel) AppColors.Brand else AppColors.SurfaceHi)
+                                .heightIn(min = 48.dp)
                                 .clickable {
                                     // 点「全部」（下标 0）即清掉该维度的选中
                                     if (vi == 0) onPick(gi, 0) else onPick(gi, vi)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                },
+                            // 触控 Box 宽度=内容宽，水平 Center 即原位；垂直居中于 48dp 触控区
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                v.n,
-                                fontSize = 12.sp,
-                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (sel) Color.White else AppColors.TextSecondary,
-                                maxLines = 1
-                            )
+                            Box(
+                                Modifier
+                                    .clip(Radius.Pill)
+                                    .background(if (sel) AppColors.Brand else AppColors.SurfaceHi)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    v.n,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                    // 未选中 TextSecondary：浅色 #6E6E73 对米纸底 ≈4.6:1，
+                                    // 12sp 过 WCAG AA 正文 4.5:1
+                                    color = if (sel) Color.White else AppColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
