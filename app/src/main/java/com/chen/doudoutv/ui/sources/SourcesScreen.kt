@@ -334,11 +334,23 @@ private fun SourceCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f, fill = true)
                 ) {
+                    // 「纸感高级化」P1：状态点外套 3dp 同色 15% 光环——在线/失效状态
+                    // 一眼可辨且更柔和（纯绘制，触控热区与原 8dp 点一致，不影响交互）
                     Box(
-                        Modifier
-                            .size(8.dp)
-                            .background(statusColor(source), CircleShape)
-                    )
+                        Modifier.size(14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .background(statusColor(source).copy(alpha = 0.25f), CircleShape)
+                        )
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .background(statusColor(source), CircleShape)
+                        )
+                    }
                     Spacer(Modifier.width(10.dp))
                     Text(
                         source.name,

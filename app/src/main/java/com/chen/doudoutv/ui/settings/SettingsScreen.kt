@@ -64,9 +64,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -622,6 +626,18 @@ private fun RootPanel(
     }
 }
 
+/**
+ * 「纸感高级化」P1：统计卡顶部 122° 斜光（白 18% → 40% 处归零）。
+ * 白色渐变不依赖色板，可提为模块级常量；与来源卡 [CardMaterial.sheen] 同一反光语言。
+ */
+private val StatHeroSheen = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.18f),
+    0.22f to Color.White.copy(alpha = 0.06f),
+    0.44f to Color.Transparent,
+    start = Offset(0f, 0f),
+    end = Offset(500f, 700f)
+)
+
 @Composable
 private fun StatHero(stats: List<Pair<String, String>>) {
     Column(
@@ -630,10 +646,30 @@ private fun StatHero(stats: List<Pair<String, String>>) {
             .clip(Radius.Md)
             .background(
                 Brush.verticalGradient(
-                    listOf(AppColors.Brand.copy(alpha = 0.10f), AppColors.Surface)
+                    // 品牌渐变顶部按颜色模式分档：浅色米纸上白系斜光读不出，
+                    // 靠加深品牌顶色让统计卡从页面里浮出来；暗色保持 0.10
+                    listOf(
+                        AppColors.Brand.copy(alpha = if (AppColors.lightOn()) 0.14f else 0.10f),
+                        AppColors.Surface
+                    )
                 )
             )
+            // 斜光画在品牌渐变之上：从「平色数据卡」变「仪表盘铭牌」（暗色下明显）
+            .background(StatHeroSheen)
             .border(1.dp, Edge.Hairline, Radius.Md)
+            // 浅色下加底边暗线（同 appCardSurface 微影口径）——白系斜光在米纸上不可见，
+            // 纸页落影是浅色模式下的主要质感来源；暗色跳过（发丝边已足够）
+            .drawWithContent {
+                drawContent()
+                if (AppColors.lightOn()) {
+                    val h = 1.dp.toPx()
+                    drawRect(
+                        Color.Black.copy(alpha = 0.10f),
+                        topLeft = Offset(0f, size.height - h),
+                        size = Size(size.width, h)
+                    )
+                }
+            }
             .padding(vertical = 18.dp, horizontal = 6.dp)
     ) {
         stats.chunked(3).forEachIndexed { rowIndex, rowStats ->
@@ -645,7 +681,16 @@ private fun StatHero(stats: List<Pair<String, String>>) {
                             Modifier
                                 .width(1.dp)
                                 .height(40.dp)
-                                .background(Edge.Hairline)
+                                .background(
+                                    // 「呼吸线」：分割线两端淡出，替代生硬的通顶实线
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Edge.Hairline.copy(alpha = 0f),
+                                            Edge.Hairline,
+                                            Edge.Hairline.copy(alpha = 0f)
+                                        )
+                                    )
+                                )
                                 .align(Alignment.CenterVertically)
                         )
                     }
@@ -657,7 +702,8 @@ private fun StatHero(stats: List<Pair<String, String>>) {
                             value,
                             style = MaterialTheme.typography.headlineSmall,
                             color = AppColors.TextPrimary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp
                         )
                         Text(
                             label,

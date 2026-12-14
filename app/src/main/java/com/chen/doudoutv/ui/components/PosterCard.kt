@@ -156,6 +156,14 @@ fun PosterCard(
                 PosterFallback(title = item.title, showTitle = false, titleFontSize = 30.sp)
             }
 
+            // 「纸感高级化」P0：122° 镜面反光 sheen——画在海报图之上、徽章/标题之下，
+            // 让卡片像「玻璃相框」而非「色块贴片」。纯绘制层，滚动零额外帧成本。
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(CardMaterial.sheen)
+            )
+
             if (scrapedRating != null) {
                 Box(
                     modifier = Modifier
@@ -262,12 +270,34 @@ fun SectionTitle(
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // 「纸感高级化」：竖条改两档品牌渐变 + 外圈光晕——radialGradient 近似 6dp 微光，
+        // 不引入模糊管线；渐变在组合期取色，换色板整组跟随（AppColors.Brand 是动态取值，
+        // 不能提为模块级常量）
         Box(
-            Modifier
-                .size(width = 3.dp, height = 16.dp)
-                .clip(TinyShape)
-                .background(AppColors.Brand)
-        )
+            Modifier.size(width = 7.dp, height = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.radialGradient(
+                            0f to AppColors.Brand.copy(alpha = 0.45f),
+                            1f to AppColors.Brand.copy(alpha = 0f)
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .size(width = 3.dp, height = 16.dp)
+                    .clip(TinyShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(AppColors.BrandSoft, AppColors.Brand)
+                        )
+                    )
+            )
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.titleLarge,

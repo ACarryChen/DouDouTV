@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItemsM
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -108,10 +110,12 @@ import com.chen.doudoutv.ui.components.PhoneScrapeButton
 import com.chen.doudoutv.ui.components.PosterCard
 import com.chen.doudoutv.ui.components.SectionTitle
 import com.chen.doudoutv.ui.components.ShimmerCard
-import com.chen.doudoutv.ui.components.PhoneFilterBar
+import com.chen.doudoutv.ui.components.PhoneFilterButton
+import com.chen.doudoutv.ui.components.PhoneFilterPanel
 import com.chen.doudoutv.ui.components.continueTitle
 import com.chen.doudoutv.ui.components.episodeLabel
 import com.chen.doudoutv.ui.components.rememberBatchScrapeUiState
+import com.chen.doudoutv.ui.components.CircularGlassIconButton
 import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.themeBackdrop
@@ -429,8 +433,7 @@ fun HomeScreen(
                 )
             }
 
-            // 来源/线路图标按钮 ＋ 选了 TVBox 源后动态追加的线路按钮
-            // 工具栏统一 40dp 见方的按钮：48dp 时图标之间视觉间隔有 24~29dp，看着像散开在两角
+            // 来源/线路/刷新三个圆形玻璃按钮，统一 38dp 见方 + 8dp 间距
             if (sources.isNotEmpty()) {
                 HomeSourceSelector(
                     sources = sources,
@@ -439,6 +442,7 @@ fun HomeScreen(
                     tint = topBarFg
                 )
                 if (showLineButton) {
+                    Spacer(Modifier.width(8.dp))
                     HomeLineSelector(
                         sites = namedSites,
                         selectedKey = vm.homeSiteKey,
@@ -447,24 +451,31 @@ fun HomeScreen(
                         tint = topBarFg
                     )
                 }
+                Spacer(Modifier.width(8.dp))
             }
 
             // 右侧：刷新按钮（搜索入口已经移到底部导航栏右侧那块玻璃按钮上）
-            // 刷新按钮：同步中就地禁用并转圈（不换成别的指示器，按钮位置不跳）
-            IconButton(
-                onClick = { vm.refreshHome() },
-                enabled = !vm.scanning,
-                modifier = Modifier.size(40.dp)
-            ) {
-                if (vm.scanning) {
+            // 刷新按钮：扫描中就地禁用并转圈（不换成别的指示器，按钮位置不跳）
+            // 扫描中 → 只显示 loading 圈，不挂圆形玻璃（和正常态视觉有区分）
+            if (vm.scanning) {
+                Box(
+                    Modifier.size(38.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     CircularProgressIndicator(
-                        modifier = Modifier.padding(5.dp).width(20.dp),
+                        modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = topBarFg
+                        color = topBarFg.copy(alpha = 0.72f)
                     )
-                } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新当前来源", tint = topBarFg)
                 }
+            } else {
+                CircularGlassIconButton(
+                    icon = Icons.Filled.Refresh,
+                    contentDescription = "刷新当前来源",
+                    onClick = { vm.refreshHome() },
+                    iconTint = topBarFg,
+                    onImage = true
+                )
             }
         }
     }
@@ -838,7 +849,7 @@ private fun EmptyState(vm: LibraryViewModel) {
     }
 }
 
-/** 顶栏来源按钮：图标样式（与搜索/刷新一致），点击弹出来源选择菜单；tint 由调用方按「压图色」传入 */
+/** 顶栏来源按钮：圆形玻璃磨砂，点击弹出来源选择菜单；tint 按「压图色」传入（Hero 上取前景色） */
 @Composable
 private fun HomeSourceSelector(
     sources: List<SourceEntity>,
@@ -851,9 +862,13 @@ private fun HomeSourceSelector(
     // 首页内容（海报墙/轮播/继续观看）由 Emby / TVBox 承载，直播线路混进来只会选中一个空首页
     val homeSources = remember(sources) { sources.filter { it.kind != SourceKind.LIVE } }
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Filled.Source, contentDescription = "选择来源", tint = tint)
-        }
+        CircularGlassIconButton(
+            icon = Icons.Filled.Source,
+            contentDescription = "选择来源",
+            onClick = { expanded = true },
+            iconTint = tint,
+            onImage = true
+        )
         HomePickerMenu(
             expanded = expanded,
             onDismiss = { expanded = false }
@@ -921,9 +936,13 @@ private fun HomeLineSelector(
         scrollState.scrollTo(target)
     }
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.AutoMirrored.Filled.AltRoute, contentDescription = "选择线路", tint = tint)
-        }
+        CircularGlassIconButton(
+            icon = Icons.AutoMirrored.Filled.AltRoute,
+            contentDescription = "选择线路",
+            onClick = { expanded = true },
+            iconTint = tint,
+            onImage = true
+        )
         HomePickerMenu(
             expanded = expanded,
             onDismiss = { expanded = false },
@@ -1191,6 +1210,8 @@ fun GenreScreen(
     // ---------- 筛选（Emby：组从当前分类数据本地聚合，选中值直接对条目做谓词过滤，不发网络请求） ----------
     // 选中态按 tab 重置：换 tab 不残留上一 tab 的选中值（与 TV 端 NfBrowseScreen 同口径）
     var filterSel by remember(kind, genre, library) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    // 筛选面板显隐：由筛选按钮切换（面板在分类栏下方、网格上方展开）
+    var filterOpen by remember { mutableStateOf(false) }
     val filterGroups = remember(items) { localFilterGroups(items) }
     val extend = remember(filterSel, filterGroups) {
         buildMap {
@@ -1221,13 +1242,6 @@ fun GenreScreen(
                 .padding(start = 6.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = AppColors.TextSecondary
-                )
-            }
             Text(
                 "分类浏览",
                 style = MaterialTheme.typography.titleLarge,
@@ -1261,10 +1275,14 @@ fun GenreScreen(
                         1f to Color.Transparent
                     )
                 )
-                .padding(vertical = 4.dp)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Tab 在 weight(1f) 的 LazyRow 里：数量多时横向滑动查看全部；
+            // 筛选按钮固定在 LazyRow 之外的最右侧，不随 Tab 内容滚动
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 14.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1283,15 +1301,27 @@ fun GenreScreen(
                     )
                 }
             }
+            // 筛选按钮：有筛选组才出现（本地聚合组为空时整个筛选功能不可用）
+            if (filterGroups.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                PhoneFilterButton(
+                    selectedCount = filterSel.size,
+                    expanded = filterOpen,
+                    onClick = { filterOpen = !filterOpen }
+                )
+                Spacer(Modifier.width(8.dp))
+            }
         }
 
-        // ---------- 筛选条（常驻，本地聚合组为空时不出现） ----------
+        // ---------- 筛选面板（筛选按钮切换显隐；分类栏下方、网格上方，平滑顶开网格） ----------
         if (filterGroups.isNotEmpty()) {
-            PhoneFilterBar(
+            PhoneFilterPanel(
+                visible = filterOpen,
                 groups = filterGroups,
                 selected = filterSel,
                 onPick = { gi, vi -> filterSel = if (vi == 0) filterSel - gi else filterSel + (gi to vi) },
-                onReset = { filterSel = emptyMap() }
+                onReset = { filterSel = emptyMap() },
+                onCollapse = { filterOpen = false }
             )
         }
 
@@ -1921,6 +1951,8 @@ fun TvBoxCategoryScreen(
     // 选中态按分类重置：换分类不残留上一类的选中值（与 TV 端 NfBrowseScreen 同口径）
     val filterGroups = vm.homeFilters[currentTypeId].orEmpty()
     var filterSel by remember(currentTypeId) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    // 筛选面板显隐：由筛选按钮切换（面板在分类栏下方、网格上方展开）
+    var filterOpen by remember { mutableStateOf(false) }
     // 组下标 → 选中取值 v；「全部」（下标 0）不进 extend
     val extend = remember(filterSel, filterGroups) {
         buildMap {
@@ -2004,46 +2036,65 @@ fun TvBoxCategoryScreen(
         }
 
         // ---------- 分类切换（当前线路 homeContent 的 class 数组） ----------
-        if (categories.size > 1) {
-            LazyRow(
-                modifier = Modifier
+        // 只有 1 个分类但没有筛选组时整行不渲染；有筛选组时即使单分类也要渲染（筛选按钮要有落点）
+        if (categories.size > 1 || filterGroups.isNotEmpty()) {
+            Row(
+                Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp, bottom = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                items(categories, key = { "phone_cat_chip_${it.typeId}" }) { cat ->
-                    FilterChip(
-                        selected = cat.typeId == currentTypeId,
-                        onClick = {
-                            if (cat.typeId != currentTypeId) currentTypeId = cat.typeId
-                        },
-                        label = {
-                            Text(
-                                cat.typeName,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                // Tab 在 weight(1f) 的 LazyRow 里：数量多时横向滑动查看全部；
+                // 筛选按钮固定在 LazyRow 之外的最右侧，不随 Tab 内容滚动
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(categories, key = { "phone_cat_chip_${it.typeId}" }) { cat ->
+                        FilterChip(
+                            selected = cat.typeId == currentTypeId,
+                            onClick = {
+                                if (cat.typeId != currentTypeId) currentTypeId = cat.typeId
+                            },
+                            label = {
+                                Text(
+                                    cat.typeName,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Brand,
+                                selectedLabelColor = Color.White,
+                                containerColor = AppColors.SurfaceHi,
+                                labelColor = AppColors.TextSecondary
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
-                            labelColor = AppColors.TextSecondary
                         )
+                    }
+                }
+                if (filterGroups.isNotEmpty()) {
+                    Spacer(Modifier.width(4.dp))
+                    PhoneFilterButton(
+                        selectedCount = filterSel.size,
+                        expanded = filterOpen,
+                        onClick = { filterOpen = !filterOpen }
                     )
+                    Spacer(Modifier.width(12.dp))
                 }
             }
         }
 
-        // ---------- 筛选条（常驻，源站没下发 filters 时不出现） ----------
+        // ---------- 筛选面板（筛选按钮切换显隐；分类栏下方、网格上方，平滑顶开网格） ----------
         if (filterGroups.isNotEmpty()) {
-            PhoneFilterBar(
+            PhoneFilterPanel(
+                visible = filterOpen,
                 groups = filterGroups,
                 selected = filterSel,
                 onPick = { gi, vi -> filterSel = if (vi == 0) filterSel - gi else filterSel + (gi to vi) },
-                onReset = { filterSel = emptyMap() }
+                onReset = { filterSel = emptyMap() },
+                onCollapse = { filterOpen = false }
             )
         }
 

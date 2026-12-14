@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -47,6 +48,9 @@ data class GlassTabItem(val label: String, val icon: ImageVector)
 private val BarShape = RoundedCornerShape(17.dp)
 private val CellShape = RoundedCornerShape(13.dp)
 private val FabShape = RoundedCornerShape(17.dp)
+/** 圆形按钮统一口径：38×38dp —— 比设计稿 38px 略小（屏密度换算后），和顶栏 IconButton 40dp 基本对齐 */
+private val CircularBtnSize = 38.dp
+private val CircularShape = RoundedCornerShape(percent = 50)
 
 // 滚动内容需避让底栏高度 50dp 与底部留白 24dp。
 val GlassBarClearance: Dp = 74.dp
@@ -222,6 +226,97 @@ fun GlassIconButton(
                 modifier = Modifier.size(if (selected) 22.dp else iconSize)
             )
         }
+    }
+}
+
+/**
+ * 圆形玻璃图标按钮（顶栏工具栏、分类筛选按钮共用）。
+ *
+ * 和 [GlassIconButton] 同一套玻璃材质（半透明底 + 斜扫光 + 顶边高光），
+ * 但换成正圆形 + 不带真 backdrop blur（顶栏背景不固定，没法像底栏那样预抓）。
+ * 尺寸 38×38dp，比原来 Material IconButton 40dp 略小，视觉更紧凑。
+ *
+ * [onImage] 为 true 时用「压图口径」—— 底色只有白 14%（设计稿 circbtn 规格），
+ * 压在 Hero 彩色轮播图上不会糊成一块；为 false 时用 GlassSurface 底栏同口径（更实），
+ * 贴在纯色米纸底上质感更稳。
+ *
+ * [iconTint] 外部传入——压图场景（Hero 轮播图）需按背景取前景色（通常白/浅色），
+ * 贴底场景默认 TextPrimary@78% 就合适。
+ *
+ * [enabled]=false 时整个按钮降透明度，点击不响应，常用于扫描/加载态把图标换成转圈。
+ */
+@Composable
+fun CircularGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    iconSize: Dp = 18.dp,
+    /** 图标的颜色：压图场景传 Hero 前景色，贴底场景不传即用默认 */
+    iconTint: Color? = null,
+    /** true = 压在彩色图片上（Hero 轮播图）；false = 贴在纯色页面底 */
+    onImage: Boolean = true
+) {
+    val brand = AppColors.Brand
+    val brandSoft = AppColors.BrandSoft
+    val baseBg = if (onImage) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        AppColors.GlassBase.copy(alpha = 0.62f)
+    }
+    val tint = when {
+        !enabled -> AppColors.TextTertiary
+        selected -> brandSoft
+        iconTint != null -> iconTint
+        else -> AppColors.TextPrimary.copy(alpha = 0.78f)
+    }
+    Box(
+        modifier
+            .size(CircularBtnSize)
+            .clip(CircularShape)
+            .background(baseBg)
+            .then(
+                if (!onImage) Modifier.background(AppColors.GlassShade.copy(alpha = 0.20f))
+                else Modifier
+            )
+            .then(
+                if (!onImage) Modifier.background(Color.White.copy(alpha = 0.09f))
+                else Modifier
+            )
+            .glassSweep()
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.06f))
+                ),
+                CircularShape
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = null,
+                indication = null
+            ) { onClick() }
+            .then(
+                if (!enabled) Modifier.graphicsLayer { alpha = 0.5f } else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(CircularShape)
+                    .background(brand.copy(alpha = 0.14f))
+            )
+        }
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 

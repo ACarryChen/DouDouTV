@@ -123,6 +123,14 @@ fun ContinueCard(
                 .background(ContinueLeftScrim)
         )
 
+        // 「纸感高级化」P0：122° 镜面反光 sheen——画在压暗 scrim 之上、内容之下，
+        // 与海报卡同一套玻璃反光语言（CardMaterial.sheen，纯绘制层零渲染层成本）
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(CardMaterial.sheen)
+        )
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
