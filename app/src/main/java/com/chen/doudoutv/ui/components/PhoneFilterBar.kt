@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -89,10 +90,10 @@ internal fun PhoneFilterButton(
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            Icons.Filled.Tune,
+            Icons.Filled.FilterAlt,
             contentDescription = if (expanded) "收起筛选" else "展开筛选",
             tint = tint,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(width = 20.dp, height = 26.dp)
         )
         if (selectedCount > 0) {
             // 角标：已选维度数，压在按钮右上象限内部

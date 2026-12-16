@@ -1041,8 +1041,8 @@ fun TvEmptyState(
 }
 
 /**
- * TV 端元信息行：年份 · 类型 · 时长，中间用圆点分隔。
- * 评分不在这里显示 —— 海报背景上已带 IMDb 分，重复出现会打架。
+ * TV 端元信息行：年份 · 类型 · 评分，中间用圆点分隔。
+ * 时长不进这一行；评分沿用手机端口径 `★ 8.5`，源站没给、也没刮到（0 分）时整项跳过。
  * 权重介于标题与徽章之间：bodyMedium + Meta 级白。
  */
 @Composable
@@ -1050,7 +1050,7 @@ fun TvMetaRow(item: MediaEntity, modifier: Modifier = Modifier) {
     val bits = buildList {
         if (item.year > 0) add(item.year.toString())
         if (item.genres.isNotBlank()) add(item.genres.split(",", "/", " ", "，").first().trim())
-        if (item.durationMs > 0) add("${item.durationMs / 60_000} 分钟")
+        if (item.rating > 0.0) add(String.format(java.util.Locale.US, "★ %.1f", item.rating))
     }.filter { it.isNotBlank() }
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {

@@ -278,7 +278,9 @@ fun TvApp(vm: LibraryViewModel) {
                 val rootTab = nfTabOf(rootRoute())
                 // 设置页是 push 进来的覆盖页（不是 tab 互切）：焦点在顶栏按返回时原样交回，
                 // 由下面的 BackHandler 出栈回到「从哪来」那一页，而不是切到根 tab。
-                if (tab == null || tab == rootTab || tab == NfTab.Settings || !nfShell.chrome.navFocused) {
+                // Live 直播页同理——无分页顶层 tab，没有「从 Live 里退一层」的子页面历史，
+                // 按返回就该留在 Live tab 走双返回退出，不该被切回首页。
+                if (tab == null || tab == rootTab || tab == NfTab.Settings || tab == NfTab.Live || !nfShell.chrome.navFocused) {
                     return@onPreviewKeyEvent false
                 }
                 NfTabSwitch.arm(rootTab ?: NfTab.Home)

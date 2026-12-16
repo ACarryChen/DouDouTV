@@ -1376,9 +1376,11 @@ class TvPlayerActivity : ComponentActivity() {
                     super.dispatchKeyEvent(event)
                 }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                // 进度层展开且时长可用时 ↑ 聚焦进度条进入步进预览；普通态下 ↑ 本无落点
-                // （走 super 传给 Compose 根也无处可去），与 ↓ 呼出工具栏不冲突
-                if (overlayVisible && (player?.duration ?: 0L) > 0L) {
+                // ↑ 直接进入步进预览：不再要求先按 OK 把 overlay 展开。
+                // 无论 overlay 是否可见，只要时长有效就进步进态（同时把 overlay 拉起让轨道/位置文本有处可去）。
+                // 工具栏开着时 ↑ 不抢它的焦点——工具栏按钮本身有焦点，↑ 是合法的焦点跳转语义。
+                if (!toolbarOpen && (player?.duration ?: 0L) > 0L) {
+                    overlayVisible = true
                     enterProgressSeek()
                     true
                 } else {

@@ -193,7 +193,9 @@ fun NfHomeScreen(
     val heroDisplayItem = remember(hero, heroMetadata) {
         hero?.copy(
             overview = heroMetadata?.overview?.takeIf { text -> text.isNotBlank() } ?: hero.overview,
-            genres = heroMetadata?.genres?.takeIf { text -> text.isNotBlank() } ?: hero.genres
+            genres = heroMetadata?.genres?.takeIf { text -> text.isNotBlank() } ?: hero.genres,
+            // 评分同简介/类型一样走 TMDB 优先：源站 0 分时由刮削结果补上
+            rating = heroMetadata?.rating?.takeIf { it > 0.0 } ?: hero.rating
         )
     }
     // 底图下缘取样色：渐隐遮罩和下面的收色带共用一个值，见 [TvHero] 的同名变量

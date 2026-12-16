@@ -401,8 +401,13 @@ class MediaRepository(private val context: Context) {
             typeId = vodId,
             typeName = hit?.vod?.name ?: media.title
         )
+        val TAG = "ResolveRoute"
 
-        if (hit?.vod?.isFolder == true) return@withContext TvBoxRoute(resolvedId, category)
+        // 分支 A：爬虫原始标记为分类入口（CatVod protocol 的 vod_folder / cate / type_flag=1）
+        if (hit?.vod?.isFolder == true) {
+            Log.d(TAG, "[${media.title}] 分支 A → hit.vod.isFolder=true，判分类入口")
+            return@withContext TvBoxRoute(resolvedId, category)
+        }
         if (hit?.vod?.playSources?.isNotEmpty() == true) return@withContext TvBoxRoute(resolvedId)
         if (media.seriesKey.isNotBlank() && mediaDao.episodes(media.seriesKey).isNotEmpty()) {
             return@withContext TvBoxRoute(resolvedId)
@@ -416,8 +421,27 @@ class MediaRepository(private val context: Context) {
         }
         probedDetails.remove(media.remoteId)
 
+        // 分支 B（兜底）：detail probe 拿不到 playSources，退到 categoryList 试试。
+        // 这里**必须加 title 校验**：某些源站的 categoryList 传具体 vodId 时会错误返回
+        // 「该 vod 所在分类下的所有片」（而不是空列表），导致一部正常片被误判成分类入口。
+        // 只有 categoryList 首条 title 和当前条完全匹配（或 title 就是这个分类名），
+        // 才真的是分类入口。
         val list = runCatching { client.categoryList(siteKey, vodId, 1) }.getOrNull()
-        if (!list.isNullOrEmpty()) TvBoxRoute(resolvedId, category) else TvBoxRoute(resolvedId)
+        if (!list.isNullOrEmpty()) {
+            val firstTitle = list.firstOrNull()?.name
+            val isExactMatch = firstTitle == media.title
+            Log.d(
+                TAG,
+                "[${media.title}] 分支 B → detail 无 playSources, categoryList 返回 ${list.size} 条, " +
+                    "首条='$firstTitle', 完全匹配=$isExactMatch → ${if (isExactMatch) "判分类入口" else "判正常片(title 不匹配, 源站可能返回了同分类列表)"}"
+            )
+            if (isExactMatch) {
+                return@withContext TvBoxRoute(resolvedId, category)
+            }
+        } else {
+            Log.d(TAG, "[${media.title}] 分支 B → detail 无 playSources, categoryList 空 → 判正常片")
+        }
+        TvBoxRoute(resolvedId)
     }
 
     private data class RemoteHit(val source: SourceEntity, val vod: TvBoxClient.Vod)
@@ -1693,7 +1717,14 @@ class MediaRepository(private val context: Context) {
         onProgress: (Int) -> Unit
     ): List<MediaEntity> {
         if (list.isEmpty()) return emptyList()
-        val incoming = list.map { vod ->
+        // 只过滤 isVodValid=false 的占位行（"已失效/过期/被和谐"）。
+        // 注意：**不要过滤 isFolder=true**——聚合网盘源（觅盘/盘搜等）的 homeContent 会返回
+        // isFolder=true 的分类入口卡片（夸克/百度/磁力链接），这些必须入库才能在首页动态分类
+        // section 里展示，点进去时由 resolveTvBoxRoute 分支 A（isFolder=true）正确识别并跳 category list。
+        // isFolder 条目入库后会以海报卡片形式展示（typeName 存"分类入口"），用户点击即走分类列表页。
+        val filtered = list.filter { isVodValid(it) }
+        if (filtered.isEmpty()) return emptyList()
+        val incoming = filtered.map { vod ->
             vodToEntity(source.id, vod).copy(
                 pinyinInitials = vod.name.toPinyinInitials(),
                 sourceName = source.name
