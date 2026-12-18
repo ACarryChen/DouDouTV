@@ -190,4 +190,10 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.1")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 纯 JVM 单测：解析器、导航策略这类不碰 Android API 的逻辑直接在 JDK 上跑，
+    // 不需要模拟器。org.json 是给解析测试用的真实现（android.jar 里那份是桩，
+    // 单测里调它只会返回默认值）。
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

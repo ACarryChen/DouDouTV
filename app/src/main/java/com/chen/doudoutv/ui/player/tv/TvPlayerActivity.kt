@@ -90,6 +90,10 @@ import com.chen.doudoutv.data.model.MediaEntity
 import com.chen.doudoutv.data.tvbox.TvBoxClient
 import com.chen.doudoutv.player.DownloadMeter
 import com.chen.doudoutv.player.PlayerFactory
+import com.chen.doudoutv.player.EmbySessionReporter
+import com.chen.doudoutv.player.EpisodeQueue
+import com.chen.doudoutv.player.ProgressWriter
+import com.chen.doudoutv.player.persistPlaybackProgress
 import com.fongmi.android.tv.Constant
 import com.fongmi.android.tv.player.PlayerManager
 import com.fongmi.android.tv.player.engine.PlayerEngine
@@ -104,13 +108,11 @@ import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.tv.tvFocusRing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 电视端播放器（与手机端完全独立的一套实现）。
@@ -153,7 +155,6 @@ class TvPlayerActivity : ComponentActivity() {
     private var current: MediaEntity? = null
     private var episodes: List<MediaEntity> = emptyList()
 
-    private val lastSavedAt = AtomicLong(0L)
 
     /**
      * 已经处理过「播完」的分集行 id。
@@ -338,6 +339,12 @@ class TvPlayerActivity : ComponentActivity() {
      */
     private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 进度落盘规则见 [ProgressWriter]：装载中不写、5 秒节流、强制写绕过节流 */
+    private val progressWriter = ProgressWriter(
+        scope = saveScope,
+        write = { id, pos, dur -> repo.persistPlaybackProgress(id, pos, dur) },
+    )
 
     /** 交互计数：每次按键 / 选项切换都 +1，用于重置 3 秒自动隐藏 */
     private var tick by mutableStateOf(0)
@@ -713,6 +720,14 @@ class TvPlayerActivity : ComponentActivity() {
         enterImmersive()
 
         repo = MediaRepository(applicationContext)
+        embyReporter = EmbySessionReporter(
+            scope = workScope,
+            stopScope = saveScope,
+            probe = ::embySnapshot,
+            reportStart = { id, pos -> repo.reportPlaybackStartToEmby(id, pos) },
+            reportProgress = { id, pos, paused -> repo.reportPlaybackProgressToEmby(id, pos, paused) },
+            reportStopped = { id, pos, dur -> repo.reportPlaybackStoppedToEmby(id, pos, dur) },
+        )
         mediaId = intent.getLongExtra(EXTRA_MEDIA_ID, 0L)
         // 内核档位进入本页时定格：设置页改了要重进播放器才生效
         useFongmiKernel = Prefs.playerKernel == Prefs.KERNEL_FONGMI
@@ -1001,53 +1016,37 @@ class TvPlayerActivity : ComponentActivity() {
     private fun saveProgress(force: Boolean) {
         val item = current ?: return
         val p = player ?: return
-        // 装载期间播放器还挂着上一集（或刚创建、位置为 0），这时落盘会把
-        // 错误的时间写到 current（已经是新一集）头上，直接跳过。
-        if (loading) return
-        val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastSavedAt.get() < 5_000L) return
-        lastSavedAt.set(now)
-
-        val pos = p.currentPosition.coerceAtLeast(0L)
-        val dur = p.duration.takeIf { it > 0L } ?: 0L
-
-        saveScope.launch {
-            runCatching {
-                repo.saveProgress(item.id, pos)
-                if (dur > 0L) repo.fillDuration(item.id, dur)
-            }
-        }
+        progressWriter.save(
+            itemId = item.id,
+            positionMs = p.currentPosition.coerceAtLeast(0L),
+            durationMs = p.duration.takeIf { it > 0L } ?: 0L,
+            force = force,
+            loading = loading,
+        )
     }
 
     /**
      * Emby 播放会话：起播报一次，播放中每 60 秒报一次进度，离开时停播收尾。
      * 服务端的观看时长统计只认这套会话上报；非 Emby 条目起播返回 false，循环直接退出。
      */
-    private var embyJob: Job? = null
-    private var embySessionId = 0L
+    private lateinit var embyReporter: EmbySessionReporter
 
     private fun startEmbySession() {
         val item = current ?: return
-        // 死链重试等场景会带着同一集再进一次 play()：会话还活着就不重建
-        if (embyJob?.isActive == true && embySessionId == item.id) return
-        embyJob?.cancel()
-        embySessionId = item.id
-        embyJob = workScope.launch {
-            // 装载完成才报起播：装载期间播放器还挂着上一集，报出去会串集
-            while (loading) {
-                delay(500L)
-                if (current?.id != item.id) return@launch
-            }
-            val p = player ?: return@launch
-            if (!repo.reportPlaybackStartToEmby(item.id, p.currentPosition.coerceAtLeast(0L))) return@launch
-            while (isActive) {
-                delay(60_000L)
-                if (current?.id != item.id) break
-                if (loading) continue
-                val pp = player ?: break
-                repo.reportPlaybackProgressToEmby(item.id, pp.currentPosition.coerceAtLeast(0L), !pp.isPlaying)
-            }
-        }
+        if (::embyReporter.isInitialized) embyReporter.start(item.id)
+    }
+
+    /** 播放器状态快照：会话上报每 60 秒现取一次，不缓存旧播放器 */
+    private fun embySnapshot(): EmbySessionReporter.Snapshot? {
+        val item = current ?: return null
+        val p = player ?: return null
+        return EmbySessionReporter.Snapshot(
+            itemId = item.id,
+            positionMs = p.currentPosition.coerceAtLeast(0L),
+            durationMs = p.duration.takeIf { it > 0L } ?: 0L,
+            isPlaying = p.isPlaying,
+            loading = loading,
+        )
     }
 
     /**
@@ -1055,19 +1054,7 @@ class TvPlayerActivity : ComponentActivity() {
      * 续播点与「已看」都由停播报告携带，不再单独写 UserData。
      */
     private fun stopEmbySession() {
-        embyJob?.cancel()
-        embyJob = null
-        val item = current ?: return
-        val p = player ?: return
-        // 装载期间播放器还挂着上一集（或位置还没起来），这时报出去的是错的
-        if (loading) return
-        val pos = p.currentPosition.coerceAtLeast(0L)
-        if (pos <= 0L) return
-        val dur = p.duration.takeIf { it > 0L } ?: 0L
-        // 独立 scope：onPause 之后紧跟 onDestroy 会取消 workScope，挂上面这笔停播就发不出去了
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { repo.reportPlaybackStoppedToEmby(item.id, pos, dur) }
-        }
+        if (::embyReporter.isInitialized) embyReporter.stop()
     }
 
     // ---------- 轨道 ----------
@@ -1126,19 +1113,19 @@ class TvPlayerActivity : ComponentActivity() {
     }
 
     /** 当前播放分集在列表里的下标；-1 = 电影、或列表还没加载出来 */
-    private fun currentEpisodeIndex(): Int = episodes.indexOfFirst { it.id == current?.id }
+    private fun currentEpisodeIndex(): Int = EpisodeQueue.indexOf(episodes, current?.id)
 
     /** 上一集：当前集在列表中的前一个 */
     private fun prevEpisode() {
-        val idx = currentEpisodeIndex()
-        if (idx > 0) switchEpisode(episodes[idx - 1])
+        val prev = EpisodeQueue.previous(episodes, current?.id)
+        if (prev != null) switchEpisode(prev)
         else toast = "已经是第一集"
     }
 
     /** 下一集：当前集在列表中的后一个 */
     private fun nextEpisode() {
-        val idx = currentEpisodeIndex()
-        if (idx >= 0 && idx < episodes.size - 1) switchEpisode(episodes[idx + 1])
+        val next = EpisodeQueue.next(episodes, current?.id)
+        if (next != null) switchEpisode(next)
         else toast = "已经是最后一集"
     }
 
@@ -1167,11 +1154,9 @@ class TvPlayerActivity : ComponentActivity() {
         if (prefetched) return
         val p = player ?: return
         val dur = p.duration
-        if (dur <= 0L || dur - p.currentPosition > PREFETCH_REMAINING_MS) return
+        if (!EpisodeQueue.shouldPrefetch(dur, p.currentPosition, PREFETCH_REMAINING_MS)) return
         prefetched = true
-        val idx = currentEpisodeIndex()
-        if (idx < 0 || idx >= episodes.size - 1) return
-        val next = episodes[idx + 1]
+        val next = EpisodeQueue.next(episodes, current?.id) ?: return
         workScope.launch(Dispatchers.IO) {
             runCatching { repo.resolveTvBoxPlayUrl(next) }
         }
@@ -1190,9 +1175,7 @@ class TvPlayerActivity : ComponentActivity() {
         val p = player ?: return
         if (p.currentPosition < 3_000L) return
         adjacentPrefetched = true
-        val idx = currentEpisodeIndex()
-        if (idx < 0) return
-        val neighbors = listOfNotNull(episodes.getOrNull(idx - 1), episodes.getOrNull(idx + 1))
+        val neighbors = EpisodeQueue.neighbors(episodes, current?.id)
         if (neighbors.isEmpty()) return
         workScope.launch(Dispatchers.IO) {
             for (ep in neighbors) {

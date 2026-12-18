@@ -25,11 +25,17 @@ object LogGate {
      * spider 返回的直链不保证是合法 URL，所以按文本切而不是用 HttpUrl 解析。
      */
     fun url(context: Context?, href: String): String =
-        if (debuggable(context)) {
-            "url=$href"
-        } else {
-            val withoutQuery = href.substringBefore('?')
-            val host = withoutQuery.substringAfter("://", withoutQuery).substringBefore('/')
-            "host=$host …${withoutQuery.takeLast(20)}（签名参数已隐去）"
-        }
+        if (debuggable(context)) "url=$href" else redact(href)
+
+    /**
+     * 纯函数：抹掉 query（签名、ptoken、api_key 全在 query 里），只留 host 和末尾 20 字符。
+     *
+     * 单独拆出来是为了能在纯 JVM 单测里直接验：正式包到底漏不漏参数，靠这条规则兜底，
+     * 而不是靠每次上真机翻 logcat 抽查。
+     */
+    internal fun redact(href: String): String {
+        val withoutQuery = href.substringBefore('?')
+        val host = withoutQuery.substringAfter("://", withoutQuery).substringBefore('/')
+        return "host=$host …${withoutQuery.takeLast(20)}（签名参数已隐去）"
+    }
 }

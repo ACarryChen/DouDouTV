@@ -255,6 +255,25 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 > Compose 曾停留在 UI 1.6.8（新版要求 minSdk 23 且焦点行为变化，当时回滚）；
 > 现已升到 **1.9.0**：焦点项被 Lazy 回收会 `clearFocus` 跳回第一列，靠 `LocalPinnableContainer.pin()` 治。
 
+### 跑单元测试
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+`app/src/test` 下是纯 JVM 用例（TVBox `playerContent` 解析、电视端导航栈、日志脱敏、拼音首字母），
+不连真机、不装 spider、不需要模拟器。CI 在打正式包之前会先跑这一关，挂了就不出包。
+
+> ⚠️ Windows 上项目路径含中文时（如 `E:\测试\...`），Gradle 用 UTF-8 写测试进程的 classpath
+> 参数文件，而测试 JVM 按系统 ANSI 代码页（GBK）解码，路径会变乱码并报
+> `ClassNotFoundException`。本地临时绕过：
+>
+> ```bash
+> ./gradlew -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=COMPAT" testDebugUnitTest
+> ```
+>
+> 这是本地环境问题，CI（ubuntu）不受影响；把仓库放到纯 ASCII 路径下同样可以。
+
 ### 签名与升级安装
 
 `app/debug.keystore` 随仓库提交（`.gitignore` 里为它留了例外），debug 与 release 复用同一颗：

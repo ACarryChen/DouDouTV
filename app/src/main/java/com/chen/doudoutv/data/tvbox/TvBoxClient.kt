@@ -964,10 +964,7 @@ class TvBoxClient(
     }
 
     /** 粗判网页地址：去掉 query/fragment 后以网页后缀结尾（真实视频直链不会这样） */
-    private fun isWebPageUrl(url: String): Boolean {
-        val path = url.substringBefore('?').substringBefore('#').lowercase()
-        return path.endsWith(".html") || path.endsWith(".htm") || path.endsWith(".shtml")
-    }
+    private fun isWebPageUrl(url: String): Boolean = TvBoxPlayerContent.isWebAddress(url)
 
     /**
      * 记录 playerContent 原始返回的「形状」，用于定位「返回了 msg 却没有 url」这类失败。
@@ -1006,26 +1003,11 @@ class TvBoxClient(
      * @throws IllegalStateException 解析失败（含 spider 返回的错误信息）
      */
     private fun parsePlayerContentResult(json: String): ResolvedPlayUrl {
-        val obj = JSONObject(json)
-        val parse = obj.optInt("parse", 0)
-        val jx = obj.optInt("jx", 0)
-        // 对齐 FongMi UrlAdapter：url 可能是多画质数组，取第一个可播地址
-        val rawUrl = when (val u = obj.opt("url")) {
-            is JSONArray -> (0 until u.length()).map { u.optString(it) }.firstOrNull { it.isNotBlank() }
-            else -> u?.toString()
-        }?.takeIf { it.isNotBlank() }
-        if (rawUrl == null) {
-            val msg = obj.optString("msg").takeIf { it.isNotBlank() }
-                ?: obj.optString("message").takeIf { it.isNotBlank() }
-                ?: "playerContent 未返回视频地址"
-            throw IllegalStateException(msg)
-        }
-        val headers = parseHeaders(obj.opt("header"))
-        // 对齐 FongMi Result.getRealUrl()：playUrl 是拼在地址前面的前缀（代理/鉴权入口）
-        val playUrl = obj.optString("playUrl")
-        val url = unwrapLocalProxyUrl(if (playUrl.isBlank()) rawUrl else playUrl + rawUrl)
-        val needsWebParse = parse == 1 || jx == 1 || isWebPageUrl(url)
-        return ResolvedPlayUrl(url, headers, parse, needsWebParse, parseSkips(obj))
+        val parsed = TvBoxPlayerContent.parse(json, ::unwrapLocalProxyUrl)
+        return ResolvedPlayUrl(
+            parsed.url, parsed.headers, parsed.parse, parsed.needsWebParse,
+            parsed.skips.map { VodSkip(it.name, it.fromMs, it.toMs) }
+        )
     }
 
     /**
@@ -1033,18 +1015,7 @@ class TvBoxClient(
      * [{"name":"片头","from":0,"to":90}, ...]，from/to 单位是秒。
      * 没有该字段或格式不对时返回空列表，不影响播放。
      */
-    private fun parseSkips(obj: JSONObject): List<VodSkip> {
-        val arr = obj.optJSONArray("skips") ?: return emptyList()
-        val out = ArrayList<VodSkip>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val from = o.optLong("from", -1L)
-            val to = o.optLong("to", -1L)
-            if (from < 0 || to <= from) continue
-            out.add(VodSkip(o.optString("name", "片头"), from * 1000L, to * 1000L))
-        }
-        return out
-    }
+
 
     /**
      * 本地代理转发地址（http://127.0.0.1:port/xxx?url=<CDN_URL>）一律原样播，不解包。
@@ -1088,23 +1059,8 @@ class TvBoxClient(
      * 解析 playerContent 返回的 header 字段。
      * header 可能是 JSONObject，也可能是 JSON 字符串（夸克等网盘通常返回字符串形式）。
      */
-    private fun parseHeaders(headerAny: Any?): Map<String, String> {
-        if (headerAny == null) return emptyMap()
-        return runCatching {
-            val headerObj = when (headerAny) {
-                is JSONObject -> headerAny
-                is String -> if (headerAny.isNotBlank()) JSONObject(headerAny) else return emptyMap()
-                else -> return emptyMap()
-            }
-            val out = mutableMapOf<String, String>()
-            val keys = headerObj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                out[k] = headerObj.optString(k)
-            }
-            out
-        }.getOrDefault(emptyMap())
-    }
+    private fun parseHeaders(headerAny: Any?): Map<String, String> =
+        TvBoxPlayerContent.parseHeaders(headerAny)
 
     // ---------- 内部 ----------
 

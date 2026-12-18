@@ -48,6 +48,13 @@ jobs:
       # 和本机构建的包签名完全一致 → 用户手机上那个包能被直接覆盖升级。
       # 早先这里走的是 debug.keystore（密码公开的 android），签名与线上不一致，
       # 系统判定为两个应用直接拒绝覆盖 —— 这就是「GitHub 上的包装不上」的原因。
+      # 单测先跑：解析器与导航策略是纯 JVM 逻辑，不需要模拟器。
+      # 红线在这里就拦住，别等到装到电视盒子上才发现「点了播放没反应」。
+      - name: Run unit tests
+        run: |
+          set -e
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --stacktrace --no-daemon
       - name: Build release APK
         run: |
           chmod +x ./gradlew

@@ -102,27 +102,12 @@ internal sealed interface TvRoute {
  *   · 按根 tab = 回根，历史清空（根不是历史里的一环）；
  *   · 切到历史里已有的 tab = 截断到那一层（浏览器的前进/后退语义）；
  *   · 被藏的 tab 不留在历史里：返回键不该退进一颗顶栏上看不到的页；
- *   · 历史最多 [TAB_HISTORY_MAX] 层：tab 只有四颗，再多也退不出去，
+ *   · 历史最多 [TvNavPolicy.TAB_HISTORY_MAX] 层：tab 只有四颗，再多也退不出去，
  *     退到根就该走「双返回」退出了。
  */
-private const val TAB_HISTORY_MAX = 4
 
-/** 这条路由是不是一级 tab（详情 / 分类 / 来源 / 设置都不是） */
-private fun TvRoute.isTabRoute(): Boolean = when (this) {
-    is TvRoute.Live, is TvRoute.Home, is TvRoute.Browse, is TvRoute.Mine, is TvRoute.Search -> true
-    else -> false
-}
-
-private fun tabStack(current: List<TvRoute>, route: TvRoute): List<TvRoute> {
-    val root = rootRoute()
-    if (route == root) return listOf(root)
-    // 历史段：栈里出现过的那些 tab 页（根 tab 不算；被藏的 tab 也不当返回落点）
-    val hidden = Prefs.navTabHidden()
-    val history = current.filter { it.isTabRoute() && it != root && nfTabOf(it)?.name !in hidden }
-    val at = history.indexOf(route)
-    val next = if (at >= 0) history.take(at + 1) else history + route
-    return listOf(root) + next.takeLast(TAB_HISTORY_MAX - 1)
-}
+private fun tabStack(current: List<TvRoute>, route: TvRoute): List<TvRoute> =
+    TvNavPolicy.tabStack(current, route, rootRoute(), Prefs.navTabHidden())
 
 /**
  * 栈底根 tab：首页可见时是首页；首页被藏时回退到用户顺序里的第一颗可见 tab，
@@ -130,15 +115,8 @@ private fun tabStack(current: List<TvRoute>, route: TvRoute): List<TvRoute> {
  * 冷启动、重建恢复、返回键回根都走这里 —— 藏了首页就不该再在任何路径落进首页。
  * 全隐藏（持久化被清等异常）兜底回首页。
  */
-private fun rootRoute(): TvRoute {
-    val hidden = Prefs.navTabHidden()
-    if (NfTab.Home.name !in hidden) return TvRoute.Home
-    val first = Prefs.navTabOrder().firstOrNull { it !in hidden } ?: return TvRoute.Home
-    return when (first) {
-        "Live" -> TvRoute.Live
-        else -> nfRouteOf(NfTab.valueOf(first))
-    }
-}
+private fun rootRoute(): TvRoute =
+    TvNavPolicy.rootRoute(Prefs.navTabHidden(), Prefs.navTabOrder())
 
 /**
  * 进程级的导航栈。
@@ -443,25 +421,10 @@ fun TvApp(vm: LibraryViewModel) {
 private const val EXIT_CONFIRM_WINDOW_MS = 2500L
 
 /** 导航条的四颗 tab → 路由（Settings 是伪 tab，只供设置页注册槽位，tab 行不会点到它） */
-private fun nfRouteOf(tab: NfTab): TvRoute = when (tab) {
-    NfTab.Live -> TvRoute.Live
-    NfTab.Home -> TvRoute.Home
-    NfTab.Browse -> TvRoute.Browse
-    NfTab.Mine -> TvRoute.Mine
-    NfTab.Search -> TvRoute.Search
-    NfTab.Settings -> TvRoute.Settings
-}
+private fun nfRouteOf(tab: NfTab): TvRoute = TvNavPolicy.routeOf(tab)
 
 /** 路由 → 导航条 tab；设置页借 Settings 伪 tab 露出常驻顶栏，详情 / 分类 / 来源没有 tab */
-private fun nfTabOf(route: TvRoute): NfTab? = when (route) {
-    is TvRoute.Live -> NfTab.Live
-    is TvRoute.Home -> NfTab.Home
-    is TvRoute.Browse -> NfTab.Browse
-    is TvRoute.Mine -> NfTab.Mine
-    is TvRoute.Search -> NfTab.Search
-    is TvRoute.Settings -> NfTab.Settings
-    else -> null
-}
+private fun nfTabOf(route: TvRoute): NfTab? = TvNavPolicy.tabOf(route)
 
 /**
  * 恢复导航栈时把不能原样加载的路由换掉或丢弃，并把栈底对齐当前 tab 配置。
@@ -474,21 +437,13 @@ private fun nfTabOf(route: TvRoute): NfTab? = when (route) {
  * 栈底一律换成 [rootRoute]：首页被藏时冷启动不再落首页，而是第一颗可见 tab；
  * 其余层里被藏的 tab 也一并滤掉，返回键不会退进隐藏页。
  */
-private fun restorableStack(stored: List<TvRoute>): List<TvRoute> {
-    val root = rootRoute()
-    val top = stored.lastOrNull() as? TvRoute.Detail
-    val base = when {
-        top == null || top.mediaId >= 0 -> stored
-        TvNavHistory.resolvedDetailId > 0 ->
-            stored.dropLast(1) + TvRoute.Detail(TvNavHistory.resolvedDetailId)
-        else -> listOf(root)
-    }
-    val hidden = Prefs.navTabHidden()
-    val rest = base.drop(1).filter {
-        !it.isTabRoute() || (it != root && nfTabOf(it)?.name !in hidden)
-    }
-    return listOf(root) + rest
-}
+private fun restorableStack(stored: List<TvRoute>): List<TvRoute> =
+    TvNavPolicy.restorableStack(
+        stored = stored,
+        root = rootRoute(),
+        hidden = Prefs.navTabHidden(),
+        resolvedDetailId = TvNavHistory.resolvedDetailId
+    )
 
 /** LocalContext 可能被 ContextThemeWrapper 包一层，直接 cast 拿不到 Activity 就退不出去 */
 private tailrec fun Context.findActivity(): Activity? = when (this) {
