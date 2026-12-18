@@ -105,6 +105,7 @@ import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.ui.components.ContinueCard
 import com.chen.doudoutv.ui.components.GlassBarClearance
 import com.chen.doudoutv.ui.components.HeroBanner
+import com.chen.doudoutv.ui.components.HeroHeight
 import com.chen.doudoutv.ui.components.PhoneBatchScrapeDialog
 import com.chen.doudoutv.ui.components.PhoneScrapeButton
 import com.chen.doudoutv.ui.components.PosterCard
@@ -120,9 +121,9 @@ import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.themeBackdrop
 import com.chen.doudoutv.ui.theme.Radius
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import coil.imageLoader
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -198,19 +199,50 @@ fun HomeScreen(
     val topBarFg = if (heroItems.isEmpty()) AppColors.TextPrimary else Color.White
 
     // 轮播图「刮削海报优先」：media 行上的图常常只是源站小缩略图（刮削回填是只补空，
-    // 源站有图时 TMDB 那份进不了 media 行），高清那份在 scraped_meta 表里。
-    // 只读表、不联网；查过没有记空串，避免每次重组重查。
+    // 源站有图时 TMDB 那份进不了 media 行），高清海报与艺术字 Logo 走 repo.tmdbScrape 完整链路，
+    // 与 TV 端 NfHomeScreen 同一套口径：
+    //   ① scraped_meta 表命中 → 直接用（不看开关：读自己盘上的数据不花钱）
+    //   ② 表没有且刮削开关开启 → 联网刮削（成功落表，下次不再发请求）
+    //   ③ 关闭刮削 / 请求失败或超时 → 返回 null，这里记空串降级，
+    //      HeroBanner 回落 media 行自己的图与文字标题
+    // mediaId 传条目 id：刮到的海报/Logo/评分/简介顺带回填 media 行（只补空），
+    // 详情页首帧直接受益。串行处理与 TV 端同口径：六部同时打 TMDB 容易撞限流；
+    // 之前 tmdbCached 只读表，库里没刮过的片子永远拿不到高清图。查过记空串，避免重组重查。
+    // 刷新轮次变化时整份作废重刮（对齐 TV 端 NfHeroMetadataCache.rollTo 的作废时机）。
     val heroArtOverrides = remember { mutableStateMapOf<Long, String>() }
-    LaunchedEffect(heroItems) {
+    val heroLogoOverrides = remember { mutableStateMapOf<Long, String>() }
+    val heroContext = LocalContext.current
+    LaunchedEffect(heroItems, vm.homeRefreshEpoch) {
+        heroArtOverrides.clear()
+        heroLogoOverrides.clear()
         val missing = heroItems.filter { !heroArtOverrides.containsKey(it.id) }
-        if (missing.isEmpty()) return@LaunchedEffect
-        missing.map { item ->
-            async(Dispatchers.IO) {
-                val m = vm.tmdbCached(item.title, item.year, item.kind, item.genres)
-                val art = m?.backdropUrl.orEmpty().ifBlank { m?.posterUrl.orEmpty() }
-                item.id to art
+        for (item in missing) {
+            val m = vm.tmdbScrape(item.title, item.year, item.kind, item.id, item.genres)
+            val art = m?.backdropUrl.orEmpty().ifBlank { m?.posterUrl.orEmpty() }
+            val logo = m?.logoUrl.orEmpty()
+            // 高清图先完整下载 + 解码进 Coil 内存缓存（尺寸与 HeroBanner 的 AsyncImage
+            // 请求一致：屏宽 × HeroHeight），再写覆盖表 —— AsyncImage 换 model 时同步
+            // 命中缓存立即上屏。之前直接换 model，Coil 现场下载那几秒显示层是空的，
+            // 用户看到的就是「本地图轮着转 → 突然黑一下 → TMDB 图蹦出来」。
+            if (art.isNotBlank()) {
+                val dm = heroContext.resources.displayMetrics
+                runCatching {
+                    heroContext.imageLoader.execute(
+                        ImageRequest.Builder(heroContext)
+                            .data(art)
+                            .size(dm.widthPixels, (HeroHeight.value * dm.density).toInt())
+                            .build()
+                    )
+                }
             }
-        }.awaitAll().forEach { (id, url) -> heroArtOverrides[id] = url }
+            if (logo.isNotBlank()) {
+                runCatching {
+                    heroContext.imageLoader.execute(ImageRequest.Builder(heroContext).data(logo).build())
+                }
+            }
+            heroArtOverrides[item.id] = art
+            heroLogoOverrides[item.id] = logo
+        }
     }
 
     // 来源/站点（线路）选择器数据：选了 TVBox 源且站点列表已拉取 → 顶栏动态显示「线路」按钮
@@ -264,6 +296,7 @@ fun HomeScreen(
                         isTv = isTv,
                         homeInteracting = homeInteracting,
                         scrapedArts = heroArtOverrides,
+                        scrapedLogos = heroLogoOverrides,
                         onOpen = { onOpenDetail(it.id) },
                         onPlay = { onPlay(it) }
                     )

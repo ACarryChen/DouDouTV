@@ -103,6 +103,8 @@ fun HeroBanner(
     onPlay: (MediaEntity) -> Unit,
     /** 刮削海报覆盖表（mediaId -> TMDB 横板/竖板）：轮播图优先展示刮削那份高清海报 */
     scrapedArts: Map<Long, String> = emptyMap(),
+    /** 刮削艺术字覆盖表（mediaId -> TMDB Logo）：有就用图替代文字标题，空串/缺项回落 media 行自己的 logoUrl 或文字 */
+    scrapedLogos: Map<Long, String> = emptyMap(),
     /**
      * 首页交互信号（手机端）：用户正在滚动首页列表时为 true。
      * 由调用方从列表 state 派生（如 derivedStateOf { listState.isScrollInProgress }）；
@@ -210,8 +212,14 @@ fun HeroBanner(
                 if (art.isNotBlank()) {
                     // 直接 Crop：手机这一格接近正方（宽 × 460dp），竖版海报裁掉的是
                     // 海报自身的上下留白，主体还在画面里。
+                    // crossfade 只在「非内存缓存命中」时生效：HomeScreen 已预载完成后才切
+                    // model，正常路径同步命中缓存直接上屏；万一预载失败，crossfade 让
+                    // 网络图淡入而不是硬蹦，切换瞬间的空窗感降到最低。
                     AsyncImage(
-                        model = art,
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(art)
+                            .crossfade(260)
+                            .build(),
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -399,10 +407,15 @@ fun HeroBanner(
                         if (isTv) Arrangement.spacedBy(10.dp)
                         else Arrangement.spacedBy(10.dp, Alignment.Bottom)
                 ) {
-                    // 标题：有刮削艺术字（ClearLogo）就用图，没有才用文字兜底
-                    if (item.logoUrl.isNotBlank()) {
+                    // 标题：有刮削艺术字（ClearLogo）就用图，没有才用文字兜底。
+                    // 覆盖表优先（HomeScreen 的 TMDB 刮削结果），其次 media 行自身字段。
+                    val heroLogo = scrapedLogos[item.id]?.takeIf { it.isNotBlank() } ?: item.logoUrl
+                    if (heroLogo.isNotBlank()) {
                         AsyncImage(
-                            model = item.logoUrl,
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(heroLogo)
+                                .crossfade(260)
+                                .build(),
                             contentDescription = item.title,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier

@@ -825,6 +825,7 @@ object SpiderLoader {
  * CatVod Spider 基类的标准方法：
  *   void init(Context, String)
  *   String homeContent(boolean)
+ *   String homeVideoContent()      ← FongMi 扩展的「推荐位」接口，老壳可能没实现
  *   String categoryContent(String, String, boolean, HashMap<String,String>)
  *   String detailContent(List<String>)
  *   String playerContent(String, String, List<String>)
@@ -835,26 +836,38 @@ class SpiderProxy(internal val clazz: Class<*>, private val instance: Any) {
     companion object {
         private const val TAG = "SpiderProxy"
         private const val CALL_TIMEOUT_MS = 30_000L
+
+        /** homeVideoContent（推荐位）独立短超时：可选增强内容，挂住也只损失这一路 */
+        private const val HOME_VIDEO_TIMEOUT_MS = 8_000L
     }
 
-    /** 爬虫方法统一走独立线程 + 超时：壳内方法常自带长阻塞（网络/JSVM），协程取消对纯阻塞无效，由超时兜底 */
     private val exec: ExecutorService = Executors.newCachedThreadPool { r ->
         Thread(r, "spider-call").apply { isDaemon = true }
     }
 
-    private fun <T> timedCall(block: () -> T): T? {
+    /**
+     * 爬虫方法统一走独立线程 + 超时：壳内方法常自带长阻塞（网络/JSVM），协程取消对纯阻塞无效，由超时兜底。
+     * [label] 只用于日志：超时/异常时能看出是哪个方法卡住（homeContent 与 homeVideoContent
+     * 谁在拖慢首页，之前两条「调用超时」日志分不出来）。
+     * [timeoutMs] 独立超时：可选增强类方法（如 homeVideoContent）不值得等满 30s。
+     */
+    private fun <T> timedCall(
+        label: String = "爬虫方法",
+        timeoutMs: Long = CALL_TIMEOUT_MS,
+        block: () -> T
+    ): T? {
         val future = exec.submit<T?> { block() }
         return try {
-            future.get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
-            Log.w(TAG, "爬虫方法调用超时（${CALL_TIMEOUT_MS / 1000}s 未返回，已放弃等待）")
+            Log.w(TAG, "$label 调用超时（${timeoutMs / 1000}s 未返回，已放弃等待）")
             null
         } catch (e: Exception) {
             // 反射调用抛 InvocationTargetException，真实原因在 cause 里，必须拆开透出
             val cause = if (e is java.lang.reflect.InvocationTargetException) e.cause else e
             val msg = cause?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: e.message
-            Log.w(TAG, "爬虫方法调用异常：$msg")
-            if (cause != null) Log.w(TAG, "爬虫方法调用异常堆栈", cause)
+            Log.w(TAG, "$label 调用异常：$msg")
+            if (cause != null) Log.w(TAG, "$label 调用异常堆栈", cause)
             null
         }
     }
@@ -872,6 +885,17 @@ class SpiderProxy(internal val clazz: Class<*>, private val instance: Any) {
 
     fun homeContent(filter: Boolean = true): String? = timedCall {
         clazz.getMethod("homeContent", Boolean::class.javaPrimitiveType).invoke(instance, filter) as String
+    }
+
+    /**
+     * FongMi 扩展的「推荐位」接口（spider 壳基类的 String homeVideoContent()；
+     * JS 爬虫里对应 homeVod 函数），返回 {"list":[...]} —— 源站编辑专门给首页
+     * 轮播/推荐位挑选的内容，与 homeContent.list（通常是最新影片列表）不是一回事。
+     * 老壳没实现时 getMethod 抛 NoSuchMethodException，timedCall 统一吞成 null；
+     * 有的壳实现了但内部挂起，8s 独立超时兜底 —— 推荐位是可选增强，不值得等满 30s。
+     */
+    fun homeVideoContent(): String? = timedCall("homeVideoContent", HOME_VIDEO_TIMEOUT_MS) {
+        clazz.getMethod("homeVideoContent").invoke(instance) as String
     }
 
     fun categoryContent(

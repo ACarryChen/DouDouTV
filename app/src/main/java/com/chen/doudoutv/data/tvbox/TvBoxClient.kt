@@ -457,7 +457,9 @@ class TvBoxClient(
         val homeData = try {
             loadSpiderHome(
                 listOf(SpiderSite(site.key, site.name, site.api, site.ext, site.searchable, site.quickSearch)),
-                merged
+                merged,
+                // 单线路首页（双端轮播的数据源）：推荐位优先，对齐 FongMi 的合并口径
+                preferHomeVideo = true
             )
         } catch (e: Exception) {
             // 不再吞异常：把壳初始化/爬虫调用的真实原因透出到 UI（否则切线路静默失败、内容不变）
@@ -549,10 +551,14 @@ class TvBoxClient(
         val filters: Map<String, List<CatVodResultParser.FilterGroup>>
     )
 
-    /** type 3 spider 站点首页聚合；返回各站点 homeContent 的 class（分类）与 filters（筛选） */
+    /** type 3 spider 站点首页聚合；返回各站点 homeContent 的 class（分类）与 filters（筛选）。
+     *  [preferHomeVideo] 为 true 时（对齐 FongMi SiteApi.homeContent 的合并口径），
+     *  每个站点会再调一次 spider 的 homeVideoContent（推荐位），返回非空就覆盖
+     *  homeContent 的影片列表；class/filters 始终取自 homeContent。 */
     private suspend fun loadSpiderHome(
         sites: List<SpiderSite>,
-        merged: LinkedHashMap<String, Vod>
+        merged: LinkedHashMap<String, Vod>,
+        preferHomeVideo: Boolean = false
     ): SpiderHomeData = withContext(Dispatchers.IO) {
         val loader = spiderLoader ?: throw IllegalStateException("缺少 Android Context，无法加载爬虫")
         val loaderKey = try {
@@ -596,7 +602,7 @@ class TvBoxClient(
                 async {
                     runCatching { fetchSiteHome(site, proxy) }.getOrElse { e ->
                         Log.w("SpiderProxy", "${site.name} homeContent 异常：${e.message}")
-                        SiteHomeFetch(site, null)
+                        SiteHomeFetch(site, null, null)
                     }
                 }
             }.awaitAll()
@@ -615,8 +621,26 @@ class TvBoxClient(
             categories += siteCategories
             // 筛选（filters）：按 typeId 合并，已有该分类的站点不覆盖
             CatVodResultParser.parseFilters(json).forEach { (tid, gs) -> filters.putIfAbsent(tid, gs) }
-            val list = CatVodResultParser.parseVodList(json, result.site.key, result.site.name)
+            var list = CatVodResultParser.parseVodList(json, result.site.key, result.site.name)
             if (list.isEmpty() && siteCategories.isEmpty()) reasons += "${result.site.name}: homeContent 无影片"
+            // FongMi 口径：spider 的 homeVideoContent（推荐位）非空 → 覆盖 homeContent 的影片列表。
+            // 推荐位是源站编辑专门挑的内容；接口不存在/失败/返回空时维持 homeContent 的 list 不动。
+            if (preferHomeVideo) {
+                val recJson = result.proxy?.let { runCatching { it.homeVideoContent() }.getOrNull() }
+                if (!recJson.isNullOrBlank()) {
+                    val recommended = CatVodResultParser.parseVodList(recJson, result.site.key, result.site.name)
+                    if (recommended.isNotEmpty()) {
+                        // 推荐位命中要留痕：日志确认 homeVideoContent 真的被调到、
+                        // 覆盖了多少条（tag 与 timedCall 的失败日志同为 SpiderProxy）
+                        Log.i("SpiderProxy", "${result.site.name} homeVideoContent 推荐位命中 ${recommended.size} 条，覆盖 homeContent 影片列表")
+                        list = recommended
+                    } else {
+                        Log.i("SpiderProxy", "${result.site.name} homeVideoContent 返回 list 为空，维持 homeContent 影片列表")
+                    }
+                } else {
+                    Log.i("SpiderProxy", "${result.site.name} homeVideoContent 未实现或返回空，维持 homeContent 影片列表")
+                }
+            }
             list.forEach { merged["${result.site.key}:${it.vodId}"] = it }
         }
 
@@ -630,7 +654,7 @@ class TvBoxClient(
         SpiderHomeData(categories, filters)
     }
 
-    private data class SiteHomeFetch(val site: SpiderSite, val json: String?)
+    private data class SiteHomeFetch(val site: SpiderSite, val json: String?, val proxy: SpiderProxy?)
 
     /**
      * 单个站点的 homeContent（为空时重试一次）。
@@ -643,7 +667,7 @@ class TvBoxClient(
             delay(HOME_RETRY_DELAY_MS)
             json = proxy.homeContent(filter = true)
         }
-        return SiteHomeFetch(site, json)
+        return SiteHomeFetch(site, json, proxy)
     }
 
     /**
