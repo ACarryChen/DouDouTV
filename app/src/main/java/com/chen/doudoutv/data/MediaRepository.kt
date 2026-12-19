@@ -914,6 +914,9 @@ class MediaRepository(private val context: Context) {
             genres = itemGenres,
             rating = result.rating,
             posterUrl = result.posterUrl,
+            posterUrls = ScrapedMetaEntity.encodeUrls(
+                result.posterUrls.ifEmpty { listOf(result.posterUrl) }
+            ),
             backdropUrl = result.backdropUrl,
             logoUrl = result.logoUrl,
             tagline = result.tagline,

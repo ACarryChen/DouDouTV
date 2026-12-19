@@ -44,10 +44,19 @@ class TmdbClient(
         val logoUrl: String = "",
         val tagline: String = "",
         val directors: List<Person> = emptyList(),
-        val actors: List<Person> = emptyList()
+        val actors: List<Person> = emptyList(),
+        /** 全屏海报页用：按顺序去重的多张 TMDB 海报（w780），第一张与主海报同源 */
+        val posterUrls: List<String> = emptyList()
     )
 
     data class Person(val name: String, val role: String, val imageUrl: String)
+
+    /** 海报候选：解析 images.posters 时先抽成纯数据，排序与去重逻辑可单测 */
+    internal data class PosterCandidate(
+        val path: String,
+        val score: Double = 0.0,
+        val votes: Int = 0
+    )
 
     private val http = sharedHttp
 
@@ -159,6 +168,16 @@ class TmdbClient(
         val logoPath = pickLogo(images?.optJSONArray("logos"))
         val posterPath = detail.optString("poster_path", "")
         val backdropPath = detail.optString("backdrop_path", "")
+        val posterCandidates = images?.optJSONArray("posters")
+            ?.mapObjects { obj ->
+                PosterCandidate(
+                    path = obj.optString("file_path", ""),
+                    score = obj.optDouble("vote_average", 0.0),
+                    votes = obj.optInt("vote_count", 0)
+                )
+            }.orEmpty()
+        val posterPaths = pickPosterPaths(posterPath, posterCandidates, MAX_POSTERS)
+        val primaryPosterPath = posterPaths.firstOrNull().orEmpty()
 
         val credits = detail.optJSONObject("credits")
         val directors = credits?.optJSONArray("crew")
@@ -192,12 +211,13 @@ class TmdbClient(
             overview = detail.optString("overview", ""),
             rating = detail.optDouble("vote_average", 0.0),
             genres = genres,
-            posterUrl = imageUrl(posterPath, "w500"),
+            posterUrl = imageUrl(primaryPosterPath, "w500"),
             backdropUrl = imageUrl(backdropPath, "original"),
             logoUrl = imageUrl(logoPath, "original"),
             tagline = detail.optString("tagline", ""),
             directors = directors,
-            actors = actors
+            actors = actors,
+            posterUrls = posterPaths.map { imageUrl(it, "w780") }
         )
     }
 
@@ -281,8 +301,8 @@ class TmdbClient(
         return out
     }
 
-    private fun JSONArray.mapObjects(transform: (JSONObject) -> String): List<String> {
-        val out = mutableListOf<String>()
+    private fun <T> JSONArray.mapObjects(transform: (JSONObject) -> T): List<T> {
+        val out = mutableListOf<T>()
         for (i in 0 until length()) {
             val obj = optJSONObject(i) ?: continue
             out += transform(obj)
@@ -340,5 +360,29 @@ class TmdbClient(
 
         /** 单个请求最多尝试几次（429 退避重试用） */
         private const val GET_MAX_ATTEMPTS = 3
+
+        /** 全屏海报页最多保留几张，避免 TMDB 几十张海报把详情页撑爆 */
+        internal const val MAX_POSTERS = 8
+
+        /** 主海报固定放第一张，其余按评分/票数排序，去重后最多保留 [max] 张 */
+        internal fun pickPosterPaths(
+            primaryPath: String,
+            candidates: List<PosterCandidate>,
+            max: Int = MAX_POSTERS
+        ): List<String> {
+            val out = LinkedHashSet<String>()
+            val primary = primaryPath.trim()
+            if (primary.isNotBlank()) out += primary
+            candidates
+                .asSequence()
+                .map { it.copy(path = it.path.trim()) }
+                .filter { it.path.isNotBlank() }
+                .sortedWith(
+                    compareByDescending<PosterCandidate> { it.score }
+                        .thenByDescending { it.votes }
+                )
+                .forEach { if (out.size < max) out += it.path }
+            return out.take(max).toList()
+        }
     }
 }

@@ -12,7 +12,7 @@ import com.chen.doudoutv.data.model.SourceEntity
 
 @Database(
     entities = [SourceEntity::class, MediaEntity::class, HotTitleEntity::class, ScrapedMetaEntity::class],
-    version = 15,
+    version = 16,
     // schema 落档到 app/schemas/：以后加索引之类的改动能用 Room 的自动迁移，
     // 也能拿历史 JSON 对比出漏写的迁移
     exportSchema = true
@@ -140,6 +140,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v15 → v16：scraped_meta 新增 posterUrls（TMDB 多张海报，逗号分隔）。
+         * 不回填旧字段，旧行升级后默认空串，详情页自动回落到单张 posterUrl。
+         */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scraped_meta ADD COLUMN posterUrls TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -213,7 +223,8 @@ abstract class AppDatabase : RoomDatabase() {
                     .addMigrations(
                         MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                         MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     // 这里刻意不调 fallbackToDestructiveMigration()：
                     // 它会在「漏写某段迁移」时静默整库重建，观看进度和收藏全丢且没有任何迹象，

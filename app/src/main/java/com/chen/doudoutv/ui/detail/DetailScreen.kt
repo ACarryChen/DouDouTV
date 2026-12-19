@@ -1,11 +1,20 @@
 package com.chen.doudoutv.ui.detail
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +37,21 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -55,28 +71,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.chen.doudoutv.MainActivity
 import com.chen.doudoutv.core.Prefs
@@ -102,6 +134,7 @@ import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.theme.Motion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -151,7 +184,8 @@ fun DetailScreen(
     mediaId: Long,
     isTv: Boolean,
     onPlay: (Long) -> Unit,
-    onCategoryVodId: ((sourceId: Long, siteKey: String, typeId: String, typeName: String) -> Unit)? = null
+    onCategoryVodId: ((sourceId: Long, siteKey: String, typeId: String, typeName: String) -> Unit)? = null,
+    onPosterFullscreenChange: ((Boolean) -> Unit)? = null
 ) {
     var media by remember { mutableStateOf<MediaEntity?>(null) }
     var episodes by remember { mutableStateOf<List<MediaEntity>>(emptyList()) }
@@ -187,6 +221,26 @@ fun DetailScreen(
 
     val scope = rememberCoroutineScope()
 
+    // ---------- 双层海报状态 ----------
+    var posterFullscreen by remember(mediaId) { mutableStateOf(false) }
+    /** 1 = 详情层完全可见（初始态），0 = 详情层滑出屏幕、露出全屏海报 */
+    val posterExitProgress = remember(mediaId) { Animatable(1f) }
+    /** 详情页顶部下拉进度 0..1：驱动头图放大，松手过阈值进入全屏 */
+    var posterPull by remember(mediaId) { mutableFloatStateOf(0f) }
+    /** 全屏底部的退出拖拽状态（拖拽期间用 posterDragProgress 代替 Animatable 值） */
+    var posterDragging by remember(mediaId) { mutableStateOf(false) }
+    var posterDragProgress by remember(mediaId) { mutableFloatStateOf(0f) }
+    var showPosterGestureHint by remember(mediaId) { mutableStateOf(false) }
+    val detailListState = rememberLazyListState()
+
+    val currentOnPosterFullscreenChange by rememberUpdatedState(onPosterFullscreenChange)
+    LaunchedEffect(posterFullscreen) {
+        currentOnPosterFullscreenChange?.invoke(posterFullscreen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnPosterFullscreenChange?.invoke(false) }
+    }
+
     // 详情页期间把 MainActivity 的 finish() 拦下来：爬虫壳拉详情（网盘线路）时会顺手结束宿主，
     // 不拦就会「点详情直接闪退」。
     DisposableEffect(Unit) {
@@ -199,6 +253,123 @@ fun DetailScreen(
 
     /** TMDB 刮削信息（海报/背景图/Logo/评分/简介/演职员），作为 Emby 的补充 */
     var tmdb by remember { mutableStateOf<com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult?>(null) }
+
+    val fullscreenPosters = remember(
+        tmdb?.posterUrls, tmdb?.posterUrl,
+        media?.posterUrl, media?.backdropUrl
+    ) { buildFullscreenPosters(tmdb, media) }
+    val posterPagerState = rememberPagerState(
+        pageCount = { fullscreenPosters.size.coerceAtLeast(1) }
+    )
+    val pullDistancePx = with(LocalDensity.current) { 220.dp.toPx() }
+
+    fun enterPosterFullscreen() {
+        if (posterFullscreen || fullscreenPosters.isEmpty()) return
+        posterFullscreen = true
+        posterDragging = false
+        showPosterGestureHint = true
+        scope.launch {
+            posterExitProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(Motion.SLOW, easing = Motion.Ease)
+            )
+            // 全屏期间把详情列表归零，退出后正好回到详情页初始状态
+            detailListState.scrollToItem(0)
+        }
+        scope.launch {
+            animate(
+                initialValue = posterPull,
+                targetValue = 0f,
+                animationSpec = tween(Motion.SLOW, easing = Motion.Ease)
+            ) { value, _ -> posterPull = value }
+        }
+        scope.launch {
+            if (posterPagerState.currentPage != 0) posterPagerState.scrollToPage(0)
+        }
+    }
+
+    fun exitPosterFullscreen() {
+        if (!posterFullscreen) return
+        val start = if (posterDragging) posterDragProgress else posterExitProgress.value
+        showPosterGestureHint = false
+        scope.launch {
+            posterExitProgress.snapTo(start)
+            posterDragging = false
+            posterExitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(Motion.SLOW, easing = Motion.Ease)
+            )
+            posterFullscreen = false
+        }
+    }
+
+    fun settlePosterExitDrag(complete: Boolean) {
+        if (!posterDragging) return
+        val start = posterDragProgress
+        scope.launch {
+            posterExitProgress.snapTo(start)
+            posterDragging = false
+            if (complete) {
+                posterExitProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(Motion.SLOW, easing = Motion.Ease)
+                )
+                posterFullscreen = false
+            } else {
+                posterExitProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(Motion.BASE, easing = Motion.Ease)
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = posterFullscreen) { exitPosterFullscreen() }
+
+    LaunchedEffect(posterFullscreen, mediaId) {
+        if (posterFullscreen) {
+            showPosterGestureHint = true
+            delay(2800)
+            showPosterGestureHint = false
+        } else {
+            showPosterGestureHint = false
+        }
+    }
+
+    val posterPullConnection = remember(detailListState, fullscreenPosters, pullDistancePx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (!posterFullscreen && available.y > 0f &&
+                    detailListState.firstVisibleItemIndex == 0 &&
+                    detailListState.firstVisibleItemScrollOffset == 0
+                ) {
+                    posterPull = (posterPull + available.y / pullDistancePx).coerceIn(0f, 1f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!posterFullscreen && posterPull > 0f) {
+                    if (posterPull >= POSTER_PULL_ENTER_THRESHOLD) {
+                        enterPosterFullscreen()
+                    } else {
+                        animate(
+                            initialValue = posterPull,
+                            targetValue = 0f,
+                            animationSpec = tween(Motion.BASE, easing = Motion.Ease)
+                        ) { value, _ -> posterPull = value }
+                    }
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
 
     /**
      * 海报主色：驱动整页背景渐变，营造沉浸感。
@@ -470,7 +641,46 @@ fun DetailScreen(
         )
     }
 
-    Box(Modifier.fillMaxSize().background(bgBrush)) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // 底层：全屏海报（详情层滑出屏幕后完整露出；退出拖拽时保持原尺寸不缩放）
+        if (posterFullscreen && media != null && fullscreenPosters.isNotEmpty()) {
+            val current = media!!
+            PosterFullscreenLayer(
+                posters = fullscreenPosters,
+                pagerState = posterPagerState,
+                title = current.title,
+                kindLabel = if (current.kind == MediaKind.SERIES) "剧集" else "电影",
+                year = current.year,
+                genres = current.genres.ifBlank { tmdb?.genres.orEmpty() },
+                rating = if (current.rating > 0) current.rating else tmdb?.rating ?: 0.0,
+                overview = current.overview.ifBlank { tmdb?.overview.orEmpty() },
+                showHint = showPosterGestureHint,
+                onBack = { exitPosterFullscreen() },
+                onDragStart = {
+                    showPosterGestureHint = false
+                    posterDragging = true
+                    posterDragProgress = posterExitProgress.value.coerceIn(0f, 1f)
+                },
+                onDragProgress = { fraction ->
+                    if (posterDragging) posterDragProgress = fraction
+                },
+                onDragEnd = {
+                    settlePosterExitDrag(posterDragProgress >= POSTER_EXIT_DRAG_THRESHOLD)
+                },
+                onDragCancel = { settlePosterExitDrag(false) }
+            )
+        }
+
+        // 上层：整层详情页。全屏态整层移到屏幕下方，退出拖拽时随手指上滑遮盖海报
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val progress = if (posterDragging) posterDragProgress else posterExitProgress.value
+                    translationY = size.height * (1f - progress)
+                }
+                .background(bgBrush)
+        ) {
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = AppColors.Brand)
@@ -503,7 +713,10 @@ fun DetailScreen(
             var descOverflow by remember(mediaId, effectiveOverview) { mutableStateOf(false) }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = detailListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(posterPullConnection),
                 contentPadding = PaddingValues(bottom = 32.dp + GlassBarClearance)
             ) {
                 // ---------- 顶部海报：全宽沉浸头图，标题覆盖在海报下部 ----------
@@ -515,6 +728,7 @@ fun DetailScreen(
                         Modifier
                             .fillMaxWidth()
                             .height(headerH)
+                            .clipToBounds()
                     ) {
                         val art = effectivePoster.ifBlank { effectiveBackdrop }
                         if (art.isNotBlank()) {
@@ -522,7 +736,13 @@ fun DetailScreen(
                                 model = art,
                                 contentDescription = item.title,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val scale = 1f + 0.18f * posterPull
+                                        scaleX = scale
+                                        scaleY = scale
+                                    }
                             )
                         } else {
                             // 没有海报时也别用中性深灰（在大片主色里就是一块黑），
@@ -672,6 +892,23 @@ fun DetailScreen(
                                 if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (fav) "取消收藏" else "收藏",
                                 tint = if (fav) ButtonMaterial.FavoriteRed else Color.White
+                            )
+                        }
+
+                        // 全屏海报入口：与收藏按钮同款 48dp 玻璃图标按钮
+                        IconButton(
+                            onClick = { enterPosterFullscreen() },
+                            enabled = fullscreenPosters.isNotEmpty(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(Radius.Md)
+                                .background(Brush.verticalGradient(DetailGlassStops))
+                                .border(1.dp, DetailGlassEdge, Radius.Md)
+                        ) {
+                            Icon(
+                                Icons.Filled.Fullscreen,
+                                contentDescription = "全屏海报",
+                                tint = Color.White.copy(alpha = if (fullscreenPosters.isNotEmpty()) 1f else 0.4f)
                             )
                         }
                     }
@@ -1167,6 +1404,7 @@ fun DetailScreen(
                 )
             }
         }
+        }
     }
 }
 
@@ -1546,5 +1784,292 @@ private fun EpisodeCard(
             tint = PageTextTertiary,
             modifier = Modifier.size(18.dp)
         )
+    }
+}
+
+/** 详情页顶部下拉进度达到该阈值，松手即进入全屏海报 */
+private const val POSTER_PULL_ENTER_THRESHOLD = 0.30f
+/** 退出全屏时底部上滑超过约 3% 屏高松手即回到详情页 */
+private const val POSTER_EXIT_DRAG_THRESHOLD = 0.03f
+
+/**
+ * 全屏海报列表：优先 TMDB 多海报；旧数据没有多图时依次回落到
+ * TMDB 主海报 / 条目海报 / 条目背景图，保证至少有一张可展示。
+ */
+internal fun buildFullscreenPosters(
+    tmdb: com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult?,
+    item: MediaEntity?
+): List<String> {
+    val multi = tmdb?.posterUrls.orEmpty()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+    if (multi.isNotEmpty()) return multi
+    val fallback = listOfNotNull(tmdb?.posterUrl, item?.posterUrl, item?.backdropUrl)
+        .map { it.trim() }
+        .firstOrNull { it.isNotBlank() }
+    return listOfNotNull(fallback)
+}
+
+private fun formatPosterGenres(raw: String): String =
+    raw.split(',', '，', '/', '、', ' ')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(3)
+        .joinToString(" / ")
+
+/**
+ * 全屏海报层：HorizontalPager 横滑多张海报，底部文案与手势热区叠在图上。
+ * 底部 96dp 手势热区只识别竖向拖拽，由上层详情页整层上滑遮盖海报（海报本身不缩放）。
+ */
+@Composable
+private fun PosterFullscreenLayer(
+    posters: List<String>,
+    pagerState: PagerState,
+    title: String,
+    kindLabel: String,
+    year: Int,
+    genres: String,
+    rating: Double,
+    overview: String,
+    showHint: Boolean,
+    onBack: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragProgress: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
+) {
+    var layerHeightPx by remember { mutableFloatStateOf(1f) }
+    val dragAccum = remember { mutableFloatStateOf(0f) }
+    val pagerScope = rememberCoroutineScope()
+    val currentPage = pagerState.currentPage.coerceIn(0, (posters.size - 1).coerceAtLeast(0))
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { layerHeightPx = it.height.toFloat().coerceAtLeast(1f) }
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            AsyncImage(
+                model = posters[page],
+                contentDescription = "$title 海报 ${page + 1}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // 上下暗角：保证顶部返回/页码与底部文案在任何海报上都可读
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.55f),
+                        0.24f to Color.Transparent,
+                        0.52f to Color.Transparent,
+                        0.78f to Color.Black.copy(alpha = 0.66f),
+                        1f to Color.Black.copy(alpha = 0.94f)
+                    )
+                )
+        )
+
+        // 顶部：返回按钮 + 页码
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp, start = 14.dp, end = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.32f))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "退出全屏海报",
+                    tint = Color.White
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .clip(Radius.Pill)
+                    .background(Color.Black.copy(alpha = 0.34f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), Radius.Pill)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "${currentPage + 1} / ${posters.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        // 底部文案：艺术化大标题 + 评分/年份/类型 + 简介 + 指示点
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(start = 22.dp, end = 22.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = title,
+                style = TextStyle(
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 34.sp,
+                    lineHeight = 38.sp,
+                    letterSpacing = 0.6.sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        offset = Offset(0f, 4f),
+                        blurRadius = 14f
+                    )
+                ),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (rating > 0.0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFF2C078),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "%.1f".format(rating),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFF2C078),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "/ 10",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.62f)
+                        )
+                    }
+                }
+                val facts = buildList {
+                    if (year > 0) add(year.toString())
+                    formatPosterGenres(genres).takeIf { it.isNotBlank() }?.let(::add)
+                    add(kindLabel)
+                }.joinToString("  ·  ")
+                Text(
+                    text = facts,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (overview.isNotBlank()) {
+                Text(
+                    text = overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.82f),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(posters.size) { i ->
+                    val selected = i == currentPage
+                    Box(
+                        Modifier
+                            .height(6.dp)
+                            .width(if (selected) 20.dp else 6.dp)
+                            .clip(Radius.Pill)
+                            .background(
+                                if (selected) Color.White else Color.White.copy(alpha = 0.38f)
+                            )
+                            .clickable {
+                                pagerScope.launch { pagerState.animateScrollToPage(i) }
+                            }
+                    )
+                }
+            }
+        }
+
+        // 底部 96dp 手势热区：按住向上拖拽驱动详情层上滑遮挡海报
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(96.dp)
+                .pointerInput(posters.size) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragAccum.floatValue = 0f
+                            onDragStart()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragAccum.floatValue += dragAmount
+                            val upPx = (-dragAccum.floatValue).coerceAtLeast(0f)
+                            onDragProgress((upPx / layerHeightPx).coerceIn(0f, 1f))
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragCancel() }
+                    )
+                },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier.padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = showHint,
+                    enter = fadeIn(tween(Motion.BASE)),
+                    exit = fadeOut(tween(Motion.BASE))
+                ) {
+                    Text(
+                        text = "向上滑动 · 收起海报",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier
+                            .clip(Radius.Pill)
+                            .background(Color.Black.copy(alpha = 0.36f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Box(
+                    Modifier
+                        .width(116.dp)
+                        .height(4.dp)
+                        .clip(Radius.Pill)
+                        .background(Color.White.copy(alpha = 0.72f))
+                )
+            }
+        }
     }
 }

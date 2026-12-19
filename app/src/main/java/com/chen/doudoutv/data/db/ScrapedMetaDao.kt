@@ -38,6 +38,8 @@ data class ScrapedMetaEntity(
     val genres: String,
     val rating: Double,
     val posterUrl: String,
+    /** 多张 TMDB 海报（w780），按展示顺序逗号分隔；首张与 [posterUrl] 同源 */
+    val posterUrls: String = "",
     val backdropUrl: String,
     val logoUrl: String,
     val tagline: String,
@@ -57,10 +59,25 @@ data class ScrapedMetaEntity(
         logoUrl = logoUrl,
         tagline = tagline,
         directors = decodePeople(directorsJson),
-        actors = decodePeople(castJson)
+        actors = decodePeople(castJson),
+        posterUrls = decodeUrls(posterUrls).ifEmpty { listOfNotNull(posterUrl.takeIf { it.isNotBlank() }) }
     )
 
     companion object {
+        /** URL 用逗号拼接存库；只接受不含逗号的合法 URL，避免解析歧义 */
+        fun encodeUrls(urls: List<String>): String =
+            urls.asSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && ',' !in it }
+                .distinct()
+                .joinToString(",")
+
+        fun decodeUrls(raw: String): List<String> =
+            raw.split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+
         fun encodePeople(people: List<TmdbClient.Person>): String {
             val arr = JSONArray()
             people.forEach { p ->

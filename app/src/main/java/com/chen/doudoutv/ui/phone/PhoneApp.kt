@@ -2,11 +2,14 @@ package com.chen.doudoutv.ui.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,6 +105,8 @@ fun PhoneApp(vm: LibraryViewModel) {
     val snackbarHost = remember { SnackbarHostState() }
     // 页面背景抓取器：玻璃底栏靠它做真模糊（录页面底部一条，离屏高斯后垫在栏底）
     val backdrop = rememberGlassBackdrop()
+    // 详情页全屏海报模式下隐藏底部导航（详情页销毁/退出全屏时回调恢复）
+    var detailPosterFullscreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(vm.message) {
         val msg = vm.message
@@ -260,7 +265,8 @@ fun PhoneApp(vm: LibraryViewModel) {
                                     // 不然从 CategoryList 返回会重新落到 Detail 空壳，又触发分类检测 → 死循环
                                     navStack = navStack.dropLast(1)
                                     push(PhoneRoute.CategoryList(sourceId, siteKey, typeId, typeName))
-                                }
+                                },
+                                onPosterFullscreenChange = { detailPosterFullscreen = it }
                             )
 
                             is PhoneRoute.Search -> SearchScreen(
@@ -286,38 +292,46 @@ fun PhoneApp(vm: LibraryViewModel) {
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(top = 16.dp, bottom = 24.dp)
-                    .padding(horizontal = 12.dp)
-                    .widthIn(max = 300.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = !detailPosterFullscreen,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(Motion.BASE)) +
+                    slideInVertically(tween(Motion.BASE)) { it / 2 },
+                exit = fadeOut(tween(Motion.FAST)) +
+                    slideOutVertically(tween(Motion.FAST)) { it / 2 }
             ) {
-                GlassTabBar(
-                    items = PhoneTab.entries.map { GlassTabItem(it.label, it.icon) },
-                    // 搜索页不属于任何一格 tab：高亮让给右侧的搜索按钮，底栏整条不选中
-                    selectedIndex = if (onSearch) -1 else PhoneTab.entries.indexOf(currentTab),
-                    onSelect = { resetTo(PhoneTab.entries[it].route()) },
-                    backdrop = backdrop,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassIconButton(
-                    icon = Icons.Filled.Search,
-                    contentDescription = "搜索",
-                    // 已经在搜索页就别再压一层同样的页面
-                    onClick = {
-                        if (!onSearch) {
-                            // 进去就把焦点交给输入框，用户直接能打字
-                            searchState.pendingFocus = true
-                            push(PhoneRoute.Search)
-                        }
-                    },
-                    backdrop = backdrop,
-                    selected = onSearch
-                )
+                Row(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(top = 16.dp, bottom = 24.dp)
+                        .padding(horizontal = 12.dp)
+                        .widthIn(max = 300.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassTabBar(
+                        items = PhoneTab.entries.map { GlassTabItem(it.label, it.icon) },
+                        // 搜索页不属于任何一格 tab：高亮让给右侧的搜索按钮，底栏整条不选中
+                        selectedIndex = if (onSearch) -1 else PhoneTab.entries.indexOf(currentTab),
+                        onSelect = { resetTo(PhoneTab.entries[it].route()) },
+                        backdrop = backdrop,
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassIconButton(
+                        icon = Icons.Filled.Search,
+                        contentDescription = "搜索",
+                        // 已经在搜索页就别再压一层同样的页面
+                        onClick = {
+                            if (!onSearch) {
+                                // 进去就把焦点交给输入框，用户直接能打字
+                                searchState.pendingFocus = true
+                                push(PhoneRoute.Search)
+                            }
+                        },
+                        backdrop = backdrop,
+                        selected = onSearch
+                    )
+                }
             }
         }
     }
