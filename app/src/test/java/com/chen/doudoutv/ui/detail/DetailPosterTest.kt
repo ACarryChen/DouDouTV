@@ -63,4 +63,30 @@ class DetailPosterTest {
         assertTrue(buildFullscreenPosters(null, noArt).isEmpty())
         assertTrue(buildFullscreenPosters(null, null).isEmpty())
     }
+
+    @Test
+    fun `scroll progress maps first item offset over header height`() {
+        assertEquals(0f, posterScrollProgress(0, 0, 500), 0.0001f)
+        assertEquals(0.5f, posterScrollProgress(0, 250, 500), 0.0001f)
+        assertEquals(1f, posterScrollProgress(0, 800, 500), 0.0001f)
+        assertEquals(1f, posterScrollProgress(1, 0, 500), 0.0001f)
+        assertEquals(0f, posterScrollProgress(0, -30, 500), 0.0001f)
+        assertEquals(0f, posterScrollProgress(0, 100, 0), 0.0001f)
+    }
+
+    @Test
+    fun `detail poster shrinks and fades out while scrolling up`() {
+        assertEquals(1f, posterDetailScale(0f), 0.0001f)
+        assertTrue(posterDetailScale(0.5f) < 1f)
+        assertTrue(posterDetailScale(0.5f) > posterDetailScale(1f))
+        assertEquals(0.62f, posterDetailScale(1f), 0.0001f)
+        assertEquals(1f, posterDetailScale(-1f), 0.0001f)
+        assertEquals(0.62f, posterDetailScale(2f), 0.0001f)
+
+        assertEquals(1f, posterDetailAlpha(0f), 0.0001f)
+        assertEquals(0.5f, posterDetailAlpha(0.5f), 0.0001f)
+        assertEquals(0f, posterDetailAlpha(1f), 0.0001f)
+        assertEquals(1f, posterDetailAlpha(-1f), 0.0001f)
+        assertEquals(0f, posterDetailAlpha(2f), 0.0001f)
+    }
 }

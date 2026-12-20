@@ -64,6 +64,15 @@
             android:shadowRadius="3"
             android:textColor="@android:color/white"
             android:textSize="16sp" />
+
+        <!-- 投屏：右上角，随控制条（时间轴）一起显隐 -->
+        <ImageView
+            android:id="@+id/doudou_cast"
+            style="@style/PlayerIcon"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="0dp"
+            android:contentDescription="投屏"
+            android:src="@drawable/doudou_ic_cast" />
     </LinearLayout>
 
     <!-- ================= 中央：隐藏，所有播放/快进快退都移到底部功能栏 ================= -->

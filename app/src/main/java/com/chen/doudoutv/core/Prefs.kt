@@ -17,6 +17,7 @@ object Prefs {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_TV_CARD_MOTION = "tv_card_motion"
     private const val KEY_TONE_PREFIX = "detail_tone_"
+    private const val KEY_DETAIL_POSTER_PREFIX = "detail_poster_"
     private const val KEY_HOME_SOURCE_ID = "home_source_id"
     private const val KEY_HOME_SITE_KEY = "home_site_key"
     private const val KEY_HOME_SITE_OF_SOURCE = "home_site_of_source_"
@@ -211,6 +212,20 @@ object Prefs {
     fun putDetailTone(title: String, argb: Int) {
         if (title.isBlank()) return
         sp.edit().putInt(KEY_TONE_PREFIX + title.hashCode(), argb).apply()
+    }
+
+    /**
+     * 详情页当前展示的海报持久化（按条目 id 做 key，存海报 URL）。
+     * 全屏海报里翻到哪张、退出详情页时就把哪张记下来，下次进同一条目继续用这张做底层海报。
+     */
+    fun detailPoster(mediaId: Long): String {
+        if (mediaId <= 0L) return ""
+        return sp.getString(KEY_DETAIL_POSTER_PREFIX + mediaId, "").orEmpty()
+    }
+
+    fun putDetailPoster(mediaId: Long, url: String) {
+        if (mediaId <= 0L || url.isBlank()) return
+        sp.edit().putString(KEY_DETAIL_POSTER_PREFIX + mediaId, url).apply()
     }
 
     /** 是否已配置任一 TMDB 凭据 */

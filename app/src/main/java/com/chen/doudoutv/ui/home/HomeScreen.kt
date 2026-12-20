@@ -110,6 +110,7 @@ import com.chen.doudoutv.ui.components.PhoneBatchScrapeDialog
 import com.chen.doudoutv.ui.components.PhoneScrapeButton
 import com.chen.doudoutv.ui.components.PosterCard
 import com.chen.doudoutv.ui.components.SectionTitle
+import com.chen.doudoutv.ui.components.ShimmerBox
 import com.chen.doudoutv.ui.components.ShimmerCard
 import com.chen.doudoutv.ui.components.PhoneFilterButton
 import com.chen.doudoutv.ui.components.PhoneFilterPanel
@@ -128,7 +129,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 首页精选大图轮播 → 继续观看 → 收藏 → [动态分区]
+ * 首页精选大图轮播 → 继续观看 → 收藏 → 线路分类
  *
  * 懒加载策略：每个分类只展示最新 10 条（横向滑动画廊，条数由 ViewModel 控制），
  * 点「更多」进入分类浏览页再按类型/题材分页加载整库，
@@ -349,15 +350,59 @@ fun HomeScreen(
                 }
             }
 
-            // ---------- TVBox 线路动态分类 section：每个分类纵向一个 section，跟 Emby 动态分区风格一致 ----------
+            // Emby 源：动态分区（媒体库 / 类型 / 服务端题材），只取当前 Emby 来源的数据
+            val isEmbySource = selectedSource?.kind == SourceKind.EMBY
+            val isLineSource = selectedSource == null || selectedSource.kind == SourceKind.TVBOX
+            if (isEmbySource) {
+                DynamicGallerySections(
+                    library = filteredLibrary,
+                    cardWidth = cardWidth,
+                    serverGenres = serverGenres,
+                    onMore = onOpenGenre,
+                    onOpenDetail = onOpenDetail
+                )
+            }
+
+            // ---------- TVBox 线路分类 section：只展示当前线路下发的分类，加载期间用骨架占位 ----------
             val homeCategories = vm.homeCategories
-            if (homeCategories.isNotEmpty()) {
+            val categoryLoading = vm.homeSitesLoading || vm.homeSiteLoading
+            val showCategorySkeleton = isLineSource &&
+                homeCategories.isEmpty() &&
+                categoryLoading
+            if (showCategorySkeleton) {
+                repeat(3) { index ->
+                    item(key = "cat_skeleton_title_$index") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            ShimmerBox(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .height(20.dp),
+                                shape = Radius.Pill
+                            )
+                        }
+                    }
+                    item(key = "cat_skeleton_row_$index") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            items(4) { Box(Modifier.width(cardWidth)) { ShimmerCard() } }
+                        }
+                    }
+                }
+            }
+
+            if (isLineSource && homeCategories.isNotEmpty()) {
                 homeCategories.take(7).forEachIndexed { index, cat ->
                     val catItems = vm.categoryVods[cat.typeId].orEmpty()
                     val isLoading = vm.categoryPreviewLoading[cat.typeId] ?: false
                     // 首屏只预载前 2 个分类，其余等 section 真正滚进可见区再拉（见下面的 item）
                     if (index < 2) {
-                        // 首次进入 composition 时懒加载前 LAZY_TAKE=10 条（不阻塞）
+                        // 首次进入 composition 时懒加载前 10 条（不阻塞）
                         item(key = "cat_ensure_${cat.typeId}") {
                             // homeRefreshEpoch 变化时重新触发一次，否则刷新后分类行会一直是旧缓存
                             LaunchedEffect(cat.typeId, vm.homeRefreshEpoch) { vm.ensureCategoryPreview(cat.typeId) }
@@ -373,7 +418,7 @@ fun HomeScreen(
                         )
                     }
                     item(key = "cat_row_${cat.typeId}") {
-                        // 这一行滚进可见区才触发加载（首屏 2 个分类已由上面的 ensure 预载）
+                        // 滚进可见区才触发加载（首屏 2 个分类已由上面的 ensure 预载）
                         LaunchedEffect(cat.typeId, vm.homeRefreshEpoch) { vm.ensureCategoryPreview(cat.typeId) }
                         LazyRow(
                             state = ReturnSpot.listState("$PhoneHomeKey/cat_${cat.typeId}", precompose = PrecomposeWindow.Phone),
@@ -387,7 +432,7 @@ fun HomeScreen(
                                 }
                                 // 有数据 → 正常卡片
                                 catItems.isNotEmpty() -> {
-                                    items(catItems.take(LAZY_TAKE), key = { "cat_${cat.typeId}_${it.id}" }) { item ->
+                                    items(catItems.take(10), key = { "cat_${cat.typeId}_${it.id}" }) { item ->
                                         Box(Modifier.width(cardWidth)) {
                                             PosterCard(item = item, onClick = { onOpenDetail(item.id) }, titleBelow = true)
                                         }
@@ -417,14 +462,7 @@ fun HomeScreen(
                 }
             }
 
-            // ---------- 动态分区：根据库内实际存在的 kind / genre 渲染 ----------
-            DynamicGallerySections(
-                library = filteredLibrary,
-                cardWidth = cardWidth,
-                serverGenres = serverGenres,
-                onMore = onOpenGenre,
-                onOpenDetail = onOpenDetail
-            )
+
         }
 
         // ---------- 透明悬浮顶栏（左软件名滚动淡出；右工具栏 + 来源/线路按钮常驻） ----------
@@ -643,6 +681,9 @@ private fun continueClock(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+/** 手机端首页在 [ReturnSpot] 里的页面标识，纵向位置和各行横向位置都挂在它下面 */
+private const val PhoneHomeKey = "phone_home"
+
 /**
  * 动态分区：kind 基础分区 + genres 扩展分区。
  *
@@ -661,12 +702,6 @@ private const val MAX_GENRE_SECTIONS = 4
 
 /** 服务端题材清单可用时首页多展示几行：题材本来就更全，只给 4 行等于白换接口 */
 private const val MAX_SERVER_GENRE_SECTIONS = 8
-
-/** 这些词本身就是类型，已经做成「电影 / 剧集 / 动漫」标签，不再当题材重复列出 */
-private val PhoneKindLikeGenres = setOf("电影", "剧集", "电视剧", "单集", "动漫", "综艺")
-
-/** 手机端首页在 [ReturnSpot] 里的页面标识，纵向位置和各行横向位置都挂在它下面 */
-private const val PhoneHomeKey = "phone_home"
 
 private fun LazyListScope.DynamicGallerySections(
     library: List<MediaEntity>,
@@ -1135,6 +1170,9 @@ private fun LineEmptyHint(error: String? = null) {
 
 /** 分类标签：kind / genre / library 组合定义一类（都为 null = 全部）；Emby 按媒体库分区时走 library */
 private data class GenreTab(val label: String, val kind: String?, val genre: String?, val library: String? = null)
+
+/** 这些不是具体题材而是媒体类型，题材标签栏需要排除 */
+private val PhoneKindLikeGenres = setOf("电影", "剧集", "电视剧", "单集", "动漫", "综艺")
 
 private const val GENRE_PAGE_SIZE = 60
 

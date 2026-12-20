@@ -97,6 +97,7 @@ import com.fongmi.android.tv.player.media.PlaySpec
 import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.player.DownloadMeter
+import com.chen.doudoutv.player.cast.DlnaDevice
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
 import com.chen.doudoutv.ui.detail.fmtIntroMs
 import com.chen.doudoutv.ui.player.IntroOutroPolicy
@@ -233,6 +234,20 @@ internal fun PhonePlayerActivity.PhonePlayerContent() {
                     onDismiss = { showOutroConfig = false },
                     onSetCur = { showOutroConfig = false; saveOutroPosition(seriesKey, player?.currentPosition ?: 0L) },
                     onClear = { showOutroConfig = false; saveOutroPosition(seriesKey, 0L) }
+                )
+            }
+
+            if (showCastDialog) {
+                CastDialog(
+                    devices = castDevices,
+                    current = castDevice,
+                    scanning = castScanning,
+                    connecting = castConnecting,
+                    error = castError,
+                    onDismiss = { onCastDialogDismiss() },
+                    onSelect = { connectCast(it) },
+                    onStop = { stopCast(); showCastDialog = false },
+                    onRetry = { startCastDiscovery() }
                 )
             }
         }
@@ -608,6 +623,79 @@ private fun OutroConfigDialog(
                         color = AppColors.Brand,
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun CastDialog(
+    devices: List<DlnaDevice>,
+    current: DlnaDevice?,
+    scanning: Boolean,
+    connecting: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSelect: (DlnaDevice) -> Unit,
+    onStop: () -> Unit,
+    onRetry: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        dismissButton = if (current != null) {
+            { TextButton(onClick = onStop) { Text("停止投屏") } }
+        } else {
+            null
+        },
+        containerColor = AppColors.Surface,
+        title = { Text("投屏", color = AppColors.TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when {
+                        connecting -> "正在连接设备..."
+                        scanning -> "正在搜索局域网内的可投屏设备..."
+                        else -> "请选择要投屏到的设备"
+                    },
+                    color = AppColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (current != null) {
+                    Text(
+                        "正在投屏到 ${current.name}",
+                        color = AppColors.Brand,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (!error.isNullOrBlank() && devices.isEmpty() && !scanning) {
+                    Text(error, color = AppColors.Warn, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onRetry) { Text("重新搜索") }
+                }
+                if (devices.isNotEmpty()) {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(devices) { device ->
+                            val active = current?.udn == device.udn && current.location == device.location
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(Radius.Md)
+                                    .background(if (active) AppColors.SurfaceHi else Color.Transparent)
+                                    .clickable(enabled = !connecting) { onSelect(device) }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    device.name,
+                                    color = if (active) AppColors.Brand else AppColors.TextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

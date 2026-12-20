@@ -97,13 +97,20 @@ import com.fongmi.android.tv.player.media.PlaySpec
 import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.player.DownloadMeter
+import com.chen.doudoutv.player.cast.DlnaClient
+import com.chen.doudoutv.player.cast.inferCastMime
+import com.chen.doudoutv.player.cast.DlnaDevice
+import com.chen.doudoutv.player.cast.LocalCastProxy
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
+import com.chen.doudoutv.ui.theme.AppPalette
+import androidx.compose.ui.graphics.toArgb
 import com.chen.doudoutv.ui.detail.fmtIntroMs
 import com.chen.doudoutv.ui.player.IntroOutroPolicy
 import com.chen.doudoutv.ui.player.PlayerPillBackground
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.DouDouTvTheme
 import com.chen.doudoutv.ui.theme.Radius
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -311,6 +318,135 @@ internal fun PhonePlayerActivity.displayTitle(item: MediaEntity): String =
         item.title
     }
 
+internal fun PhonePlayerActivity.updateCastButton() {
+    val view = castView ?: return
+    val connected = castDevice != null
+    view.contentDescription = if (connected) "投屏中，点击管理" else "投屏"
+    view.setColorFilter(
+        if (connected) AppPalette.current.brandDark.toArgb() else android.graphics.Color.WHITE
+    )
+}
+
+internal fun PhonePlayerActivity.onCastClick() {
+    if (current == null) return
+    if (castDevice == null && playback.resolvedUrl.isBlank()) {
+        showToast("正在解析播放地址，请稍后再试", isError = true)
+        return
+    }
+    showCastDialog = true
+    startCastDiscovery()
+}
+
+internal fun PhonePlayerActivity.startCastDiscovery() {
+    castScanJob?.cancel()
+    castDevices = emptyList()
+    castError = null
+    castScanning = true
+    castScanJob = lifecycleScope.launch {
+        try {
+            val list = DlnaClient.discover(applicationContext)
+            castDevices = list
+            castScanning = false
+            if (list.isEmpty()) {
+                castError = "未发现可投屏设备，请确认手机与电视/盒子在同一 Wi-Fi"
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            castScanning = false
+            castError = "搜索失败：${t.message ?: "未知错误"}"
+        }
+    }
+}
+
+internal fun PhonePlayerActivity.connectCast(device: DlnaDevice) {
+    val url = playback.resolvedUrl
+    if (url.isBlank()) {
+        showCastDialog = false
+        showToast("当前没有可投屏的播放地址", isError = true)
+        return
+    }
+    val title = current?.let { displayTitle(it) }.orEmpty()
+    val startMs = player?.currentPosition ?: 0L
+    castScanJob?.cancel()
+    castConnectJob?.cancel()
+    castConnecting = true
+    castError = null
+    castConnectJob = lifecycleScope.launch {
+        try {
+            val previous = castDevice
+            if (previous != null) {
+                runCatching { DlnaClient.stop(previous) }
+                castDevice = null
+                updateCastButton()
+            }
+            castProxy?.stop()
+            castProxy = null
+            showToast("正在连接 ${device.name}...")
+            val headers = playback.resolvedHeaders
+            // 统一走手机端中继：由手机带上原始请求头拉流，并跟随重定向、改写 HLS 分片地址；
+            // 电视只访问手机局域网地址，拿到带正确扩展名的 HTTP 流
+            val proxy = LocalCastProxy.start()?.also { castProxy = it }
+            val castUrl = when {
+                proxy != null -> proxy.urlFor(url, headers)
+                isLoopbackCastUrl(url) || headers.isNotEmpty() ->
+                    throw IllegalStateException("无法获取本机局域网地址，请确认已连接 Wi-Fi")
+                else -> url
+            }
+            DlnaClient.play(device, castUrl, title, startMs, inferCastMime(url))
+            castDevice = device
+            player?.pause()
+            updatePlayPauseLabel()
+            showCastDialog = false
+            updateCastButton()
+            showToast("已投屏到 ${device.name}")
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            castProxy?.stop()
+            castProxy = null
+            updateCastButton()
+            showToast("投屏失败：${t.message ?: "连接设备失败"}", isError = true)
+        } finally {
+            castConnecting = false
+        }
+    }
+}
+
+internal fun PhonePlayerActivity.stopCast() {
+    val device = castDevice
+    castConnectJob?.cancel()
+    castConnecting = false
+    castProxy?.stop()
+    castProxy = null
+    castDevice = null
+    updateCastButton()
+    if (device == null) return
+    lifecycleScope.launch {
+        runCatching { DlnaClient.stop(device) }
+        showToast("已停止投屏")
+    }
+}
+
+internal fun PhonePlayerActivity.onCastDialogDismiss() {
+    castScanJob?.cancel()
+    castScanning = false
+    if (castConnecting) {
+        castConnectJob?.cancel()
+        castConnecting = false
+        castProxy?.stop()
+        castProxy = null
+        updateCastButton()
+    }
+    showCastDialog = false
+}
+
+internal fun isLoopbackCastUrl(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+    return host.equals("localhost", ignoreCase = true) ||
+        host == "127.0.0.1" || host == "::1" || host == "[::1]"
+}
+
 
 /**
  * 「片头|片尾」按钮：全局开关 + 剧集才显示；文案随配置变化。
@@ -395,14 +531,17 @@ internal fun PhonePlayerActivity.startSkipTicker() {
 
 internal fun PhonePlayerActivity.playEpisode(episode: MediaEntity) {
     if (episode.uri.isBlank()) return
+    if (castDevice != null) stopCast()
     playback.switchEpisode(episode)
 }
 
 internal fun PhonePlayerActivity.playNext() {
+    if (castDevice != null) stopCast()
     playback.playNext()
 }
 
 internal fun PhonePlayerActivity.playPrevious() {
+    if (castDevice != null) stopCast()
     playback.playPrevious()
 }
 

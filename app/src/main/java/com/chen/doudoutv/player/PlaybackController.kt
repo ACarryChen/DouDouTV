@@ -85,6 +85,10 @@ internal class PlaybackController(
 
     var current: MediaEntity? = null
         private set
+    var resolvedUrl: String = ""
+        private set
+    var resolvedHeaders: Map<String, String> = emptyMap()
+        private set
     var episodes: List<MediaEntity> = emptyList()
     var loading: Boolean = true
         private set
@@ -351,6 +355,8 @@ internal class PlaybackController(
         adjacentPrefetchedFor = 0L
         outroSkip.reset()
         introSkips = emptyList()
+        resolvedUrl = ""
+        resolvedHeaders = emptyMap()
 
         val gen = ++playGeneration
         scope.launch {
@@ -373,6 +379,8 @@ internal class PlaybackController(
             callbacks.onIntroConfigChanged(introSkipMs, outroPositionMs, introSkips)
 
             val mergedHeaders = baseHeaders + resolved.headers
+            resolvedUrl = resolved.url
+            resolvedHeaders = mergedHeaders
             val accepted = engine.start(item, resolved.url, mergedHeaders, startPositionMs, speed())
             if (!accepted && gen == playGeneration) setLoading(false)
         }

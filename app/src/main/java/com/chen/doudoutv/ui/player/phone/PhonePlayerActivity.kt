@@ -97,6 +97,9 @@ import com.fongmi.android.tv.player.media.PlaySpec
 import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.player.DownloadMeter
+import com.chen.doudoutv.player.cast.DlnaClient
+import com.chen.doudoutv.player.cast.DlnaDevice
+import com.chen.doudoutv.player.cast.LocalCastProxy
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
 import com.chen.doudoutv.ui.detail.fmtIntroMs
 import com.chen.doudoutv.ui.player.IntroOutroPolicy
@@ -344,6 +347,18 @@ class PhonePlayerActivity : ComponentActivity() {
     /** 功能栏「设片头」按钮（剧集 + 全局开关开启才显示） */
     internal var introView: TextView? = null
 
+    /** 投屏：右上角随控制条显隐的按钮与设备选择/连接状态 */
+    internal var castView: ImageView? = null
+    internal var castDevice by mutableStateOf<DlnaDevice?>(null)
+    internal var showCastDialog by mutableStateOf(false)
+    internal var castDevices by mutableStateOf<List<DlnaDevice>>(emptyList())
+    internal var castScanning by mutableStateOf(false)
+    internal var castConnecting by mutableStateOf(false)
+    internal var castError by mutableStateOf<String?>(null)
+    internal var castScanJob: Job? = null
+    internal var castConnectJob: Job? = null
+    internal var castProxy: LocalCastProxy? = null
+
     /** 剧集壳行手动配置的片头时长（毫秒），0=未配置 */
     internal val introSkipMs: Long get() = playback.introSkipMs
 
@@ -425,6 +440,7 @@ class PhonePlayerActivity : ComponentActivity() {
         playPauseView = view.findViewById(R.id.doudou_play_pause)
         introView = view.findViewById(R.id.doudou_intro_skip)
         lockView = view.findViewById(R.id.doudou_lock)
+        castView = view.findViewById(R.id.doudou_cast)
 
         titleView?.text = titleState
         speedView?.text = formatSpeed(speedState)
@@ -449,6 +465,8 @@ class PhonePlayerActivity : ComponentActivity() {
         }
         introView?.setOnClickListener { onSkipClick() }
         lockView?.setOnClickListener { applyScreenLock(!screenLocked) }
+        castView?.setOnClickListener { onCastClick() }
+        updateCastButton()
         view.controllerAutoShow = false
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
             if (screenLocked && visibility == View.VISIBLE) {
@@ -728,6 +746,15 @@ class PhonePlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         finishLongPress()
         playback.saveProgress(force = true)
+        castScanJob?.cancel()
+        castConnectJob?.cancel()
+        castProxy?.stop()
+        castProxy = null
+        val casting = castDevice
+        castDevice = null
+        if (casting != null) {
+            saveScope.launch { runCatching { DlnaClient.stop(casting) } }
+        }
         playerView?.player = null
         playback.release()
         player = null
