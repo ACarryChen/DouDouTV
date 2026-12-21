@@ -98,7 +98,7 @@ import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.player.DownloadMeter
 import com.chen.doudoutv.player.cast.DlnaDevice
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
-import com.chen.doudoutv.ui.detail.fmtIntroMs
+import com.chen.doudoutv.core.fmtIntroMs
 import com.chen.doudoutv.ui.player.IntroOutroPolicy
 import com.chen.doudoutv.ui.player.PlayerPillBackground
 import com.chen.doudoutv.ui.theme.AppColors

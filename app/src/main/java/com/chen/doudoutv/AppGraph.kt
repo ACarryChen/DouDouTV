@@ -2,16 +2,7 @@ package com.chen.doudoutv
 
 import android.app.Application
 import android.content.Context
-import com.chen.doudoutv.data.EmbyRepository
-import com.chen.doudoutv.data.LibraryRepository
-import com.chen.doudoutv.data.MediaIngest
-import com.chen.doudoutv.data.PlaybackUrlRepository
-import com.chen.doudoutv.data.RemoteHitStore
-import com.chen.doudoutv.data.ScrapeRepository
-import com.chen.doudoutv.data.SearchRepository
-import com.chen.doudoutv.data.SearchResultCache
-import com.chen.doudoutv.data.SourceRepository
-import com.chen.doudoutv.data.TvBoxRepository
+import com.chen.doudoutv.data.DataGraph
 import com.chen.doudoutv.data.db.AppDatabase
 
 /**
@@ -20,18 +11,16 @@ import com.chen.doudoutv.data.db.AppDatabase
  */
 class AppGraph(app: Application) {
 
-    val db: AppDatabase = AppDatabase.get(app)
-    private val ingest = MediaIngest(db)
-    private val hits = RemoteHitStore(db.mediaDao())
-    private val searchCache = SearchResultCache()
+    private val data = DataGraph(app)
 
-    val library = LibraryRepository(app, db)
-    val sources = SourceRepository(app, db, searchCache)
-    val search = SearchRepository(app, db, hits, ingest, searchCache)
-    val scrape = ScrapeRepository(db)
-    val emby = EmbyRepository(app, db, ingest) { library.clearEmbyDetailCache() }
-    val tvbox = TvBoxRepository(app, db, ingest, hits)
-    val playback = PlaybackUrlRepository(app, db)
+    val db: AppDatabase get() = data.db
+    val library get() = data.library
+    val sources get() = data.sources
+    val search get() = data.search
+    val scrape get() = data.scrape
+    val emby get() = data.emby
+    val tvbox get() = data.tvbox
+    val playback get() = data.playback
 
     companion object {
         fun of(context: Context): AppGraph =

@@ -173,6 +173,65 @@ internal fun pageTonesOf(focus: Color): Pair<Color, Color> {
 }
 
 /**
+ * 手机端详情页取色：从「页面实际展示的那张海报」里挑一个图上真实存在的色块。
+ *
+ * 旧实现取中心 60% 区域的平均 RGB，再把饱和度和明度硬拉到下限 —— 多色海报的平均色
+ * 往往整张图都找不到，拉完饱和度就像凭空多出一种海报上没有的颜色。
+ * 这里只统计 ContentScale.Crop 后真正看得见的区域，用 Palette 量化出的真实色块
+ * 按「面积占比 × 饱和度加权」打分，直接取色块本身的 RGB，不做 S/V 硬拉。
+ */
+internal fun posterFocusColorOf(bitmap: Bitmap, boxAspect: Float): Color {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w <= 0 || h <= 0) return AppColors.BrandBase
+    val imgAspect = w.toFloat() / h
+    val visH = if (imgAspect > boxAspect) h else (h * imgAspect / boxAspect).toInt().coerceAtLeast(1)
+    val y0 = ((h - visH) / 2).coerceIn(0, (h - 1).coerceAtLeast(0))
+    val visible = if (visH >= h) bitmap else runCatching {
+        Bitmap.createBitmap(bitmap, 0, y0, w, visH)
+    }.getOrDefault(bitmap)
+    val palette = runCatching { Palette.from(visible).generate() }.getOrNull()
+    val swatches = listOfNotNull(
+        palette?.vibrantSwatch,
+        palette?.lightVibrantSwatch,
+        palette?.darkVibrantSwatch,
+        palette?.mutedSwatch,
+        palette?.lightMutedSwatch,
+        palette?.darkMutedSwatch,
+        palette?.dominantSwatch
+    ).distinctBy { it.rgb }
+    val best = swatches.maxByOrNull { sw ->
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(sw.rgb, hsv)
+        // 大面积真实底色优先；占比接近时偏有色彩的色块，避免整页底色落成灰块
+        sw.population.toFloat() * (0.45f + hsv[1] * 0.55f)
+    }
+    return Color(best?.rgb ?: averageColorOf(visible))
+}
+
+/**
+ * 手机端整页底色：保留聚焦色的色相与饱和度，只把明度压到页面可用的暗档。
+ *
+ * 旧版给饱和度设了 0.34 下限：黑白/灰调海报的聚焦色是中性灰，被硬拉到 0.34 饱和度
+ * 后会变成一整页暗红/暗彩，海报上根本没有这个颜色。
+ */
+internal fun phonePageTonesOf(focus: Color): Pair<Color, Color> {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(focus.toArgb(), hsv)
+
+    val topHsv = hsv.copyOf()
+    topHsv[1] = (topHsv[1] * 0.96f).coerceAtMost(0.80f)
+    topHsv[2] = 0.34f
+
+    val bottomHsv = hsv.copyOf()
+    bottomHsv[1] = (bottomHsv[1] * 0.90f).coerceAtMost(0.72f)
+    bottomHsv[2] = 0.14f
+
+    return Color(android.graphics.Color.HSVToColor(topHsv)) to
+        Color(android.graphics.Color.HSVToColor(bottomHsv))
+}
+
+/**
  * 封面聚焦色缓存。
  *
  * 同一张封面会在首页、继续观看、简介页反复出现，每次进入都重新解码取色是浪费。

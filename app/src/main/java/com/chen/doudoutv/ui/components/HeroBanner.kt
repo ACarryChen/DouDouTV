@@ -256,34 +256,43 @@ fun HeroBanner(
                     Box(Modifier.fillMaxSize().background(AppColors.Surface))
                 }
 
+                // 横向遮罩：只在左侧给标题留一层薄纱，右侧完全放开，避免压死画面。
+                // 标题与按钮都是居中排版，左侧这条纱不需要承担可读性，数值越低越透。
+                // 手机端画在纵向遮罩下面：否则它会把已经沉实的海报底边左侧再染一层 Bg，
+                // 底边左右颜色不一致，和下方等宽的接缝带一对比就露出一道横线。
+                if (!isTv) HeroHorizontalShade()
+
                 // 纵向遮罩：顶部只轻微压暗保住白字。手机端底部沉进海报自己的底边色
                 // （没采到色前沉页面底色），再由下方悬出边界的减淡带接着往下化开；
                 // 电视端维持原样 —— 沉页面底色，不采色不接带，观感不动。
+                val sink = sinkColors[page] ?: AppColors.Bg
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.06f),
-                                0.42f to Color.Black.copy(alpha = 0.16f),
-                                0.78f to Color.Black.copy(alpha = 0.40f),
-                                1f to (if (isTv) AppColors.Bg else sinkColors[page] ?: AppColors.Bg)
-                            )
+                            if (isTv) {
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.06f),
+                                    0.42f to Color.Black.copy(alpha = 0.16f),
+                                    0.78f to Color.Black.copy(alpha = 0.40f),
+                                    1f to AppColors.Bg
+                                )
+                            } else {
+                                // 末段统一用同一个 sink 色只抬 alpha：旧写法从「黑 40%」直接插到
+                                // 「不透明 sink」，RGB 和 alpha 同时插值，中途会压出一条更暗的脏带，
+                                // 到 1f 又是硬切到另一个色相，底边就显出一道横线。
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.06f),
+                                    0.42f to Color.Black.copy(alpha = 0.16f),
+                                    0.56f to sink.copy(alpha = 0.14f),
+                                    0.76f to sink.copy(alpha = 0.44f),
+                                    0.90f to sink.copy(alpha = 0.78f),
+                                    1f to sink
+                                )
+                            }
                         )
                 )
-                // 横向遮罩：只在左侧给标题留一层薄纱，右侧完全放开，避免压死画面。
-                // 标题与按钮都是居中排版，左侧这条纱不需要承担可读性，数值越低越透。
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to AppColors.Bg.copy(alpha = 0.40f),
-                                0.45f to AppColors.Bg.copy(alpha = 0.10f),
-                                1f to Color.Transparent
-                            )
-                        )
-                )
+                if (isTv) HeroHorizontalShade()
             }
         }
 
@@ -314,7 +323,8 @@ fun HeroBanner(
                             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
                             paint.shader = LinearGradient(
                                 0f, h, 0f, 0f,
-                                argbWithAlpha(seamArgb, 0.88f),
+                                // 底边必须实心：与外延层顶边同为 seamArgb，换页淡变时也严丝合缝
+                                argbWithAlpha(seamArgb, 1f),
                                 argbWithAlpha(seamArgb, 0f),
                                 Shader.TileMode.CLAMP
                             )
@@ -336,7 +346,8 @@ fun HeroBanner(
                     .fillMaxWidth()
                     .height(SeamTail)
                     .align(Alignment.BottomCenter)
-                    .offset(y = SeamTail)
+                    // 往海报内侧多叠 2dp：dp→px 取整若有 1px 偏差也不会在交界处露出底色
+                    .offset(y = SeamTail - 2.dp)
                     .drawWithCache {
                         val w = size.width
                         val h = size.height
@@ -496,6 +507,22 @@ fun HeroBanner(
             }
         }
     }
+}
+
+/** 横向薄纱：左侧略压一层 Bg 给标题托底，右侧完全放开 */
+@Composable
+private fun HeroHorizontalShade() {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.horizontalGradient(
+                    0f to AppColors.Bg.copy(alpha = 0.40f),
+                    0.45f to AppColors.Bg.copy(alpha = 0.10f),
+                    1f to Color.Transparent
+                )
+            )
+    )
 }
 
 /**

@@ -106,7 +106,7 @@ import com.fongmi.android.tv.player.engine.PlayerEngine
 import com.fongmi.android.tv.player.media.PlaySpec
 import com.chen.doudoutv.ui.components.episodeLabel
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
-import com.chen.doudoutv.ui.detail.fmtIntroMs
+import com.chen.doudoutv.core.fmtIntroMs
 import com.chen.doudoutv.ui.player.IntroOutroPolicy
 import com.chen.doudoutv.ui.player.OutroSkipController
 import com.chen.doudoutv.ui.player.SkipJumpController

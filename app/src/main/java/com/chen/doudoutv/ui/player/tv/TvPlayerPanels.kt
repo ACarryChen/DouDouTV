@@ -51,7 +51,7 @@ import androidx.media3.common.Tracks
 import com.chen.doudoutv.data.model.MediaEntity
 import com.chen.doudoutv.ui.components.episodeLabel
 import com.chen.doudoutv.ui.components.usesSourceEpisodeName
-import com.chen.doudoutv.ui.detail.fmtIntroMs
+import com.chen.doudoutv.core.fmtIntroMs
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 import com.chen.doudoutv.ui.tv.tvFocusRing

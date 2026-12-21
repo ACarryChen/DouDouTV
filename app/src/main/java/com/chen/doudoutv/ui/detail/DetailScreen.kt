@@ -1,5 +1,6 @@
 package com.chen.doudoutv.ui.detail
 
+import com.chen.doudoutv.core.fmtIntroMs
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -519,10 +520,16 @@ fun DetailScreen(
         mutableStateOf(
             seedMedia?.let { seed ->
                 val seedUrl = seed.posterUrl.ifBlank { seed.backdropUrl }
-                val persisted = Prefs.detailTone(seed.title).takeIf { it != 0 }
+                // 主色按海报 URL 缓存/落盘：按标题存会在同名不同片、换海报时串色
+                val persisted = if (seedUrl.isNotBlank() && !isTv) {
+                    Prefs.detailTone(seedUrl).takeIf { it != 0 }
+                } else {
+                    Prefs.detailTone(seed.title).takeIf { it != 0 }
+                }
                 if (persisted != null) Color(persisted)
-                else FocusColorCache.get(seedUrl) ?: fallbackColorFromTitle(seed.title)
-            } ?: fallbackColorFromTitle(seedMedia?.title.orEmpty())
+                else FocusColorCache.get(seedUrl)
+                    ?: if (isTv) fallbackColorFromTitle(seed.title) else AppColors.BrandBase
+            } ?: if (isTv) fallbackColorFromTitle(seedMedia?.title.orEmpty()) else AppColors.BrandBase
         )
     }
 
@@ -617,29 +624,44 @@ fun DetailScreen(
     }
 
     // 取色：用 Coil ImageLoader 直接解码海报 bitmap（比 AsyncImage.onSuccess 里取 drawable 更可靠）。
-    // 任何环节失败都回退到「标题哈希色」，保证页面背景永远有色、不会是纯黑。
+    // 手机端取色对象必须就是页面真正展示的那张图（posterArtUrl，会随全屏翻页/选图记忆变化）；
+    // 旧实现固定拿 tmdb.posterUrl，翻到别的海报时背景色取的还是另一张图，而且翻页不重取。
+    // 手机端从图上真实色块取色、不做饱和度硬拉，失败回落中性灰；电视端保留原逻辑不动。
     val context = LocalContext.current
-    LaunchedEffect(media?.posterUrl, media?.backdropUrl, tmdb?.posterUrl, tmdb?.backdropUrl) {
+    // 海报占屏比例：bgBrush 渐变起点必须对齐这个值，否则海报底部会和页面背景出现硬切。
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val headerRatio = if (isTv) 0.52f else 0.58f
+    val headerH = screenH * headerRatio
+    val boxAspect = LocalConfiguration.current.screenWidthDp.toFloat() /
+        (LocalConfiguration.current.screenHeightDp * headerRatio).coerceAtLeast(1f)
+    LaunchedEffect(posterArtUrl, media?.title, tmdb?.posterUrl, tmdb?.backdropUrl, boxAspect) {
         val m = media ?: return@LaunchedEffect
-        // 取色要跟页面上真正显示的那张图一致，否则刮来的 TMDB 海报配的还是豆瓣图的色调
-        val scrapedArt = tmdb?.posterUrl.orEmpty().ifBlank { tmdb?.backdropUrl.orEmpty() }
-        val url = scrapedArt.ifBlank { m.posterUrl.ifBlank { m.backdropUrl } }
+        val url = if (isTv) {
+            val scrapedArt = tmdb?.posterUrl.orEmpty().ifBlank { tmdb?.backdropUrl.orEmpty() }
+            scrapedArt.ifBlank { m.posterUrl.ifBlank { m.backdropUrl } }
+        } else {
+            posterArtUrl.trim()
+        }
         if (url.isBlank()) {
-            dominantColor = fallbackColorFromTitle(m.title)
+            dominantColor = if (isTv) fallbackColorFromTitle(m.title) else AppColors.BrandBase
             return@LaunchedEffect
         }
+        val toneKey = if (isTv) m.title else url
         val cached = FocusColorCache.get(url)
         if (cached != null) {
             dominantColor = cached
-            Prefs.putDetailTone(m.title, cached.toArgb())
+            Prefs.putDetailTone(toneKey, cached.toArgb())
             return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.Default) { loadPosterBitmap(context, url) }
-        val color = bmp?.let { runCatching { focusColorOf(it) }.getOrNull() }
-            ?: fallbackColorFromTitle(m.title)
+        val color = bmp?.let { bmp ->
+            runCatching {
+                if (isTv) focusColorOf(bmp) else posterFocusColorOf(bmp, boxAspect)
+            }.getOrNull()
+        } ?: if (isTv) fallbackColorFromTitle(m.title) else AppColors.BrandBase
         FocusColorCache.put(url, color)
-        // 一并写盘：下次冷启动进同一部片，第一帧就能拿到这个颜色
-        Prefs.putDetailTone(m.title, color.toArgb())
+        // 一并写盘：下次冷启动进同一部片，第一帧就能拿到这个颜色（手机按海报 URL 做 key，换图不串色）
+        Prefs.putDetailTone(toneKey, color.toArgb())
         dominantColor = color
     }
 
@@ -698,10 +720,6 @@ fun DetailScreen(
      * 所以无论海报明暗，页面都会带上它自己的色调。
      */
     // 海报占屏比例：bgBrush 渐变起点必须对齐这个值，否则海报底部会和页面背景出现硬切。
-    val screenH = LocalConfiguration.current.screenHeightDp.dp
-    val headerRatio = if (isTv) 0.52f else 0.58f
-    val headerH = screenH * headerRatio
-    // 海报滚动缩放：信息层 scrollTop 滚过海报高度时，海报由初始尺寸缩小并淡出直到消失
     val headerSpanPx = with(density) { headerH.toPx().roundToInt() }
     val posterScroll = remember(detailListState, headerSpanPx) {
         derivedStateOf {
@@ -712,12 +730,14 @@ fun DetailScreen(
             )
         }
     }
-    val pageTones = remember(dominantColor) {
+    val pageTones = remember(dominantColor, isTv) {
         if (dominantColor == Color.Unspecified) {
             // 兜底同样固定暗档：页面恒暗，浅色模式别让顶部落成亮灰
             Color(0xFF080808) to Color(0xFF040404)
-        } else {
+        } else if (isTv) {
             pageTonesOf(dominantColor)
+        } else {
+            phonePageTonesOf(dominantColor)
         }
     }
     val animatedTop by animateColorAsState(
@@ -1578,12 +1598,6 @@ fun DetailScreen(
             }
         }
     }
-}
-
-/** 片头时长的展示文案：1:30 / 12:30 这种分秒格式 */
-internal fun fmtIntroMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

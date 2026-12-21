@@ -27,5 +27,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "DouDouTV"
 include(":app")
+include(":core")
+include(":designsystem")
+include(":data")
+include(":player")
 include(":fongmi")
 include(":catvod")

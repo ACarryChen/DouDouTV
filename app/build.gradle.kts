@@ -5,13 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
     // Compose 编译器插件：Kotlin 2.0 起由 Kotlin 仓库发布，取代旧的 composeOptions 写法
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp")
-}
-
-// Room 把每个版本的表结构 JSON 落到这里，配合 AppDatabase 的 exportSchema = true：
-// 下次改表（加索引、加字段）能看出漏没漏迁移，也能直接上自动迁移。
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 android {
@@ -81,8 +74,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        // :fongmi 开了 desugaring，aar-metadata 要求下游也开启
-        isCoreLibraryDesugaringEnabled = true
+        // 所有模块都用 Java 17，不再需要 desugaring（fongmi 的 Math.clamp 已用 Util.clamp 本地实现替代）
+        isCoreLibraryDesugaringEnabled = false
     }
 
     kotlinOptions {
@@ -105,8 +98,13 @@ android {
 }
 
 dependencies {
-    // desugaring（:fongmi 要求下游开启）：hook/thunder aar 的 aar-metadata 要 nio flavor
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+    // desugaring 已关闭（所有模块 Java 17，无 Java 8+ 脱糖需求）
+    // coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+
+    implementation(project(":core"))
+    implementation(project(":designsystem"))
+    implementation(project(":data"))
+    implementation(project(":player"))
 
     // FongMi 播放器舱（PlayerManager/ExoPlayerEngine）：源码模块直接依赖。
     // 不能用 aar 落仓 —— AGP 禁止本地 aar 依赖参与 bundleReleaseAar，项目依赖是唯一通路
@@ -168,12 +166,6 @@ dependencies {
     // TVBox type 3 爬虫运行时（Jsoup + Fastjson —— spider JAR 依赖这些类在 Dex 里解析）
     implementation("org.jsoup:jsoup:1.17.2")
     implementation("com.alibaba:fastjson:1.2.83")
-
-    // 本地媒体库
-    // Room 2.6.1 的编译器在 Kotlin 2.x / KSP2 下不工作，必须跟到 2.7.2
-    implementation("androidx.room:room-runtime:2.7.2")
-    implementation("androidx.room:room-ktx:2.7.2")
-    ksp("androidx.room:room-compiler:2.7.2")
 
     // 海报图
     implementation("io.coil-kt:coil-compose:2.6.0")

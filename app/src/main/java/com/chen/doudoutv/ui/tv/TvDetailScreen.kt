@@ -95,7 +95,7 @@ import com.chen.doudoutv.data.tmdb.ScrapeTitle
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.detail.FocusColorCache
 import com.chen.doudoutv.ui.detail.fallbackColorFromTitle
-import com.chen.doudoutv.ui.detail.fmtIntroMs
+import com.chen.doudoutv.core.fmtIntroMs
 import com.chen.doudoutv.ui.detail.parseIntroInput
 import com.chen.doudoutv.ui.detail.focusColorOf
 import com.chen.doudoutv.ui.detail.loadPosterBitmap

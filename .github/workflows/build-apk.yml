@@ -44,6 +44,9 @@ jobs:
           echo "--- build-tools ---"
           ls "$SDK_ROOT/build-tools"
 
+      - name: Check module dependency direction
+        run: bash scripts/check-module-deps.sh
+
       # 出正式包（release）：用仓库里随包的 app/keystore.jks 签（固定签名），
       # 和本机构建的包签名完全一致 → 用户手机上那个包能被直接覆盖升级。
       # 早先这里走的是 debug.keystore（密码公开的 android），签名与线上不一致，

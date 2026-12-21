@@ -37,10 +37,14 @@ android {
     }
 
     compileOptions {
-        // Math.clamp 是 Java 21 API（AudioEffectConfig 在用），照 FongMi 本尊开 21 + 脱糖
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-        isCoreLibraryDesugaringEnabled = true
+        // 注意：这里必须保持 Java 17 + 无 desugaring，原因有二：
+        // 1) Math.clamp 调用已全部替换为 Util.clamp（本地实现，Java 17 兼容），不需要 Java 21 API
+        // 2) 更关键：AGP 8.6.1 的 D8 在 desugaring 开启时会错误地把 android.jar 当作 dex 输入，
+        //    触发 "android.jar is located outside the root directory" 崩溃（多模块 library 依赖链必现）。
+        //    只要不用 Java 21 新 API，就不需要 desugaring，这个 AGP bug 就不会被触发。
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = false
     }
 
     kotlinOptions {
@@ -109,6 +113,6 @@ dependencies {
     // DLNA 投递（browse/BrowseTree）
     implementation("org.jupnp:org.jupnp:3.0.5")
 
-    // Java 21 API（Math.clamp）脱糖
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // desugaring 已不需要：Math.clamp 调用全走 Util.clamp 本地实现
+    // coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

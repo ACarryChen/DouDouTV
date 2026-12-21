@@ -213,7 +213,12 @@ fun HomeScreen(
     val heroArtOverrides = remember { mutableStateMapOf<Long, String>() }
     val heroLogoOverrides = remember { mutableStateMapOf<Long, String>() }
     val heroContext = LocalContext.current
-    LaunchedEffect(heroItems, vm.homeRefreshEpoch) {
+    // 刮削回填会改 media 行（scrapedAt/rating/genres 等），而线路加载期间轮播回落到
+    // filteredLibrary，直接用 heroItems 当 key 会被自己触发的 DB 更新反复重启：
+    // 每轮先 clear 覆盖表 → 闪回源站图 → 再写回 TMDB 图，看起来就是两张海报来回闪。
+    // key 只取刮削入参里不会回填的字段，线路切换则靠 homeRefreshEpoch 触发重刮。
+    val heroScrapeKeys = heroItems.map { "${it.id}|${it.title}|${it.year}|${it.kind}" }
+    LaunchedEffect(heroScrapeKeys, vm.homeRefreshEpoch) {
         heroArtOverrides.clear()
         heroLogoOverrides.clear()
         val missing = heroItems.filter { !heroArtOverrides.containsKey(it.id) }
