@@ -83,7 +83,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.danmaku.DanmakuConfig
-import com.chen.doudoutv.data.MediaRepository
+import com.chen.doudoutv.AppGraph
+import com.chen.doudoutv.data.LibraryRepository
+import com.chen.doudoutv.data.PlaybackUrlRepository
+import com.chen.doudoutv.data.SourceRepository
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.data.format.FormatProbe
 import com.chen.doudoutv.data.model.MediaEntity
@@ -139,7 +142,9 @@ import kotlinx.coroutines.withContext
 @UnstableApi
 class TvPlayerActivity : ComponentActivity() {
 
-    internal lateinit var repo: MediaRepository
+    internal lateinit var repo: LibraryRepository
+    internal lateinit var playbackRepo: PlaybackUrlRepository
+    internal lateinit var sourceRepo: SourceRepository
     internal var player: ExoPlayer? = null
 
     /**
@@ -296,7 +301,7 @@ class TvPlayerActivity : ComponentActivity() {
         PlaybackController(
             scope = workScope,
             resolver = PlayUrlResolver { item, forceRefresh ->
-                repo.resolveTvBoxPlayUrl(item, forceRefresh)
+                playbackRepo.resolveTvBoxPlayUrl(item, forceRefresh)
             },
             engine = engine,
             callbacks = object : PlaybackController.Callbacks {
@@ -357,7 +362,7 @@ class TvPlayerActivity : ComponentActivity() {
             embyStart = { id -> if (::embyReporter.isInitialized) embyReporter.start(id) },
             embyStop = { if (::embyReporter.isInitialized) embyReporter.stop() },
             prefetchUrl = { ep ->
-                withContext(Dispatchers.IO) { repo.resolveTvBoxPlayUrl(ep) }
+                withContext(Dispatchers.IO) { playbackRepo.resolveTvBoxPlayUrl(ep) }
             },
             prefetchAdjacent = true,
         )
@@ -573,7 +578,10 @@ class TvPlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enterImmersive()
 
-        repo = MediaRepository(applicationContext)
+        val graph = AppGraph.of(applicationContext)
+        repo = graph.library
+        playbackRepo = graph.playback
+        sourceRepo = graph.sources
         embyReporter = EmbySessionReporter(
             scope = workScope,
             stopScope = saveScope,
@@ -618,7 +626,7 @@ class TvPlayerActivity : ComponentActivity() {
             }
             // 查 source token 构造 Emby header —— 第二个 Emby 源严格鉴权需要 X-Emby-Authorization
             val headers = buildMap {
-                val source = runCatching { repo.getSource(item.sourceId) }.getOrNull()
+                val source = runCatching { sourceRepo.getSource(item.sourceId) }.getOrNull()
                 if (source?.token?.isNotBlank() == true) {
                     put("X-Emby-Authorization", "MediaBrowser Token=\"${source.token}\"")
                 }

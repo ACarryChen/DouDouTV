@@ -4,7 +4,7 @@ package com.chen.doudoutv.data.emby
  * 分集媒体流信息的进程级内存缓存。
  *
  * 分辨率 / 码率 / 音轨这些参数不落库：详情页每次打开都会重新拉分集
- * （[com.chen.doudoutv.data.MediaRepository.loadEmbyDetail]），顺带写进这里，
+ * （[com.chen.doudoutv.data.EmbyRepository.loadEmbyDetail]），顺带写进这里，
  * UI 按分集 remoteId 读。进程退出即清，LRU 封顶防止长 session 无限增长。
  */
 object EmbyMediaCache {

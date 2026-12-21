@@ -3,7 +3,7 @@ package com.chen.doudoutv.ui.player
 /**
  * 片头 / 片尾手动配置的校验与存储键规则（双端播放器共用）。
  *
- * 片头存在剧集壳行（走 MediaRepository），片尾只在播放器里用、按 seriesKey 存 player_prefs。
+ * 片头存在剧集壳行（走 LibraryRepository），片尾只在播放器里用、按 seriesKey 存 player_prefs。
  */
 internal object IntroOutroPolicy {
 

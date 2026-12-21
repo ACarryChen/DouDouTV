@@ -77,7 +77,7 @@ import androidx.media3.ui.danmaku.DanmakuConfig
 import android.net.Uri
 import com.chen.doudoutv.R
 import com.chen.doudoutv.core.Prefs
-import com.chen.doudoutv.data.MediaRepository
+import com.chen.doudoutv.AppGraph
 import com.chen.doudoutv.data.format.FormatProbe
 import com.chen.doudoutv.data.model.MediaEntity
 import com.chen.doudoutv.data.model.MediaKind
@@ -149,7 +149,7 @@ class PhonePlayerActivity : ComponentActivity() {
     internal val current: MediaEntity? get() = playback.current
     /** 进度落盘规则见 [ProgressWriter]：与电视端共用一套，装载中不写、5 秒节流 */
     internal val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    internal val saveRepo by lazy { MediaRepository(applicationContext) }
+    internal val saveRepo by lazy { AppGraph.of(applicationContext).library }
     internal val progressWriter = ProgressWriter(
         scope = saveScope,
         write = { id, pos, dur -> saveRepo.persistPlaybackProgress(id, pos, dur) },
@@ -165,7 +165,7 @@ class PhonePlayerActivity : ComponentActivity() {
         PlaybackController(
             scope = lifecycleScope,
             resolver = PlayUrlResolver { item, forceRefresh ->
-                MediaRepository(applicationContext).resolveTvBoxPlayUrl(item, forceRefresh)
+                AppGraph.of(applicationContext).playback.resolveTvBoxPlayUrl(item, forceRefresh)
             },
             engine = engine,
             callbacks = object : PlaybackController.Callbacks {
@@ -211,12 +211,12 @@ class PhonePlayerActivity : ComponentActivity() {
             skipEnabled = { Prefs.skipIntroEnabled },
             speed = { speedState },
             loadIntroMs = { key ->
-                runCatching { MediaRepository(applicationContext).shellOf(key)?.introSkipMs ?: 0L }
+                runCatching { AppGraph.of(applicationContext).library.shellOf(key)?.introSkipMs ?: 0L }
                     .getOrDefault(0L)
             },
             loadOutroMs = { key -> prefs.getLong(IntroOutroPolicy.outroKey(key), 0L) },
             saveIntroMs = { key, ms ->
-                runCatching { MediaRepository(applicationContext).setIntroSkip(key, ms) }
+                runCatching { AppGraph.of(applicationContext).library.setIntroSkip(key, ms) }
                     .getOrDefault(false)
             },
             saveOutroMs = { key, ms ->
@@ -224,7 +224,7 @@ class PhonePlayerActivity : ComponentActivity() {
             },
             embyStart = { id -> if (::embyReporter.isInitialized) embyReporter.start(id) },
             embyStop = { if (::embyReporter.isInitialized) embyReporter.stop() },
-            prefetchUrl = { ep -> MediaRepository(applicationContext).resolveTvBoxPlayUrl(ep) },
+            prefetchUrl = { ep -> AppGraph.of(applicationContext).playback.resolveTvBoxPlayUrl(ep) },
         )
     }
 
@@ -402,15 +402,15 @@ class PhonePlayerActivity : ComponentActivity() {
         setContent { PhonePlayerContent() }
 
         lifecycleScope.launch {
-            val repo = MediaRepository(this@PhonePlayerActivity)
-            val item = repo.getMedia(mediaId)
+            val graph = AppGraph.of(this@PhonePlayerActivity)
+            val item = graph.library.getMedia(mediaId)
             if (item == null) {
                 showToast("条目不存在", isError = true)
                 return@launch
             }
             // 提前从 Room 查 source token 构造 header —— 第二个 Emby 源严格鉴权需要 X-Emby-Authorization
             val headers = buildMap {
-                val source = runCatching { repo.getSource(item.sourceId) }.getOrNull()
+                val source = runCatching { graph.sources.getSource(item.sourceId) }.getOrNull()
                 if (source?.token?.isNotBlank() == true) {
                     put("X-Emby-Authorization", "MediaBrowser Token=\"${source.token}\"")
                 }
@@ -670,7 +670,7 @@ class PhonePlayerActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             val list = runCatching {
-                MediaRepository(this@PhonePlayerActivity).episodes(item.seriesKey)
+                AppGraph.of(this@PhonePlayerActivity).library.episodes(item.seriesKey)
             }.getOrDefault(emptyList())
                 // 与电视端同一口径：上下集/选集只在同一个网盘、同一条线路里走，
                 // 否则「下一集」会跳到别的网盘（那一集常常还解析失败）。

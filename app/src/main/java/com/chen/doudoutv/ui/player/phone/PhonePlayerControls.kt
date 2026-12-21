@@ -77,7 +77,6 @@ import androidx.media3.ui.danmaku.DanmakuConfig
 import android.net.Uri
 import com.chen.doudoutv.R
 import com.chen.doudoutv.core.Prefs
-import com.chen.doudoutv.data.MediaRepository
 import com.chen.doudoutv.data.format.FormatProbe
 import com.chen.doudoutv.data.model.MediaEntity
 import com.chen.doudoutv.data.model.MediaKind

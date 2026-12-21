@@ -24,6 +24,9 @@ class DouDouTvApp : com.fongmi.android.tv.App(), ImageLoaderFactory {
 
     val db: AppDatabase by lazy { AppDatabase.get(this) }
 
+    /** 应用级依赖图：仓储等单例都从这里取，不再经 `DouDouTvApp.instance` */
+    val graph: AppGraph by lazy { AppGraph(this) }
+
     override fun onCreate() {
         super.onCreate()
         // super.onCreate：Notify 建通知渠道 + 注册 Activity 生命周期回调（App.activity() 追踪）。

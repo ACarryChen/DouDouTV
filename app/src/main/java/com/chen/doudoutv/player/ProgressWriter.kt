@@ -1,6 +1,6 @@
 package com.chen.doudoutv.player
 
-import com.chen.doudoutv.data.MediaRepository
+import com.chen.doudoutv.data.LibraryRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
@@ -46,7 +46,7 @@ internal class ProgressWriter(
 }
 
 /** 进度落库的唯一入口：位置必写，时长只在拿到正值时补 */
-internal suspend fun MediaRepository.persistPlaybackProgress(
+internal suspend fun LibraryRepository.persistPlaybackProgress(
     itemId: Long,
     positionMs: Long,
     durationMs: Long,
