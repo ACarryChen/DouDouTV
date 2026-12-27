@@ -27,11 +27,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +48,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -130,6 +135,11 @@ import com.chen.doudoutv.data.tmdb.ScrapeCategory
 import com.chen.doudoutv.data.tmdb.ScrapeTitle
 import com.chen.doudoutv.player.PlayerFactory
 import com.chen.doudoutv.ui.LibraryViewModel
+import com.chen.doudoutv.ui.components.phoneGlass
+import com.chen.doudoutv.ui.components.glassChipBorder
+import com.chen.doudoutv.ui.components.glassChipContainer
+import com.chen.doudoutv.ui.components.LocalEffect
+import com.chen.doudoutv.ui.components.PhoneEffect
 import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.ui.components.ButtonMaterial
@@ -153,27 +163,47 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 /**
  * 详情页控件的磨砂材质。
  *
- * 页面底是海报暗调渐变（下半屏亮度只有 0.14~0.34），实心的 Surface/SurfaceHi
- * 铺上去和背景几乎同色，按钮看着就是一块块黑。这里统一改用半透明白磨砂 + 发丝描边：
- * 比全局玻璃档（13%/7%）再亮一档，保证在任何色调的页面底上都能读出边界。
+ * 暗色页底是海报暗调渐变（下半屏亮度只有 0.14~0.34），实心 Surface/SurfaceHi
+ * 铺上去和背景几乎同色，按钮看着就是一块块黑；改用半透明白磨砂 + 发丝描边。
+ * 浅色页底是同一张海报提亮后的粉彩，白磨砂会融进底色，换成同结构的淡黑磨砂。
+ * 暗色档数值与原来完全一致。
  */
-private val DetailGlassStops = listOf(
-    Color.White.copy(alpha = 0.16f),
-    Color.White.copy(alpha = 0.08f)
-)
-private val DetailGlassEdge: Brush = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.15f))
-)
+private val DetailGlassStops: List<Color>
+    @Composable get() = if (AppColors.lightOn()) listOf(
+        Color.Black.copy(alpha = 0.065f),
+        Color.Black.copy(alpha = 0.03f)
+    ) else listOf(
+        Color.White.copy(alpha = 0.16f),
+        Color.White.copy(alpha = 0.08f)
+    )
+private val DetailGlassEdge: Brush
+    @Composable get() = Brush.verticalGradient(
+        if (AppColors.lightOn()) listOf(
+            Color.Black.copy(alpha = 0.16f),
+            Color.Black.copy(alpha = 0.07f)
+        ) else listOf(
+            Color.White.copy(alpha = 0.32f),
+            Color.White.copy(alpha = 0.15f)
+        )
+    )
 
 /**
- * 详情页是沉浸式恒暗页：整页底色由海报聚焦色压深（pageTonesOf 明度 ≤0.34），
- * 不随颜色模式翻浅。浅色模式下全局中性令牌会翻成近黑，落在这层深底上反而读不出来，
- * 所以页面正文固定用暗色档的亮字；弹层（SkipIntroSheet）有自己的 Surface 底，仍跟随模式。
+ * 详情页正文三级字与次级表面：直接跟随全局颜色模式令牌。
+ * 暗色档数值与原先固定值一致（#F4F4F4 / #A3A3A3 / #747474 / #1F1F1F），
+ * 浅色档自动翻成近黑字与米灰底；全屏海报查看器（恒暗）不走这套令牌。
  */
-private val PageTextPrimary = Color(0xFFF4F4F4)
-private val PageTextSecondary = Color(0xFFA3A3A3)
-private val PageTextTertiary = Color(0xFF747474)
-private val PageSurfaceHi = Color(0xFF1F1F1F)
+private val PageTextPrimary: Color
+    @Composable get() = AppColors.TextPrimary
+private val PageTextSecondary: Color
+    @Composable get() = AppColors.TextSecondary
+private val PageTextTertiary: Color
+    @Composable get() = AppColors.TextTertiary
+private val PageSurfaceHi: Color
+    @Composable get() = AppColors.SurfaceHi
+/** 详情页 FilterChip 圆角：与材质裁剪共用，保证非经典档玻璃底与 chip 轮廓一致 */
+private val DetailChipShape = RoundedCornerShape(8.dp)
+/** 底部面板顶部圆角：Sheet shape 与玻璃底共用，避免圆角错位 */
+private val DetailSheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
 /**
  * 剧集/电影详情页（沉浸式头图形态）。
@@ -730,14 +760,17 @@ fun DetailScreen(
             )
         }
     }
-    val pageTones = remember(dominantColor, isTv) {
+    // 手机端跟随浅色/暗色模式：浅色把海报主色提亮成粉彩底 + 深色字，暗色保持原来的压暗版；电视端不参与
+    val light = !isTv && AppColors.lightOn()
+    val pageTones = remember(dominantColor, isTv, light) {
         if (dominantColor == Color.Unspecified) {
-            // 兜底同样固定暗档：页面恒暗，浅色模式别让顶部落成亮灰
-            Color(0xFF080808) to Color(0xFF040404)
+            // 兜底与当前模式同档：浅色给暖米白，暗色保持近黑，切模式不闪回暗底
+            if (light) Color(0xFFF4F3EE) to Color(0xFFE7E6DF)
+            else Color(0xFF080808) to Color(0xFF040404)
         } else if (isTv) {
             pageTonesOf(dominantColor)
         } else {
-            phonePageTonesOf(dominantColor)
+            phonePageTonesOf(dominantColor, light)
         }
     }
     val animatedTop by animateColorAsState(
@@ -785,18 +818,33 @@ fun DetailScreen(
     // 那样海报底部 22% 变成纯色块，标题看着像「海报截到影片名」，而不是浮在海报上。
     // 交界线仍然不会露：bgBrush 在 r~r+0.06 有一段纯 seamColor 缓冲带，
     // 和这条渐变终点（同为 seamColor）重叠，1~2px 的渲染偏差落在纯色区内。
-    val headerScrim = remember(animatedTop, animatedBottom) {
+    val headerScrim = remember(animatedTop, animatedBottom, light) {
         val seamColor = lerp(animatedTop, animatedBottom, 0.08f)
-        Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.42f),
-            0.26f to Color.Transparent,
-            0.38f to seamColor.copy(alpha = 0.06f),
-            0.50f to seamColor.copy(alpha = 0.18f),
-            0.60f to seamColor.copy(alpha = 0.38f),
-            0.72f to seamColor.copy(alpha = 0.60f),
-            0.86f to seamColor.copy(alpha = 0.85f),
-            1f to seamColor
-        )
+        if (light) {
+            // 浅色：顶部轻压暗托住状态栏图标；中段起更快收到 seamColor 实色，
+            // 让标题区的深色字落在纯浅底上——否则海报暗部会把字吃掉。
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.22f),
+                0.22f to Color.Transparent,
+                0.34f to seamColor.copy(alpha = 0.08f),
+                0.46f to seamColor.copy(alpha = 0.30f),
+                0.56f to seamColor.copy(alpha = 0.62f),
+                0.64f to seamColor.copy(alpha = 0.90f),
+                0.70f to seamColor,
+                1f to seamColor
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.42f),
+                0.26f to Color.Transparent,
+                0.38f to seamColor.copy(alpha = 0.06f),
+                0.50f to seamColor.copy(alpha = 0.18f),
+                0.60f to seamColor.copy(alpha = 0.38f),
+                0.72f to seamColor.copy(alpha = 0.60f),
+                0.86f to seamColor.copy(alpha = 0.85f),
+                1f to seamColor
+            )
+        }
     }
 
     Box(
@@ -968,7 +1016,7 @@ fun DetailScreen(
                                     Text(
                                         text = item.title,
                                         style = MaterialTheme.typography.headlineSmall,
-                                        color = Color.White,
+                                        color = if (light) AppColors.TextPrimary else Color.White,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
@@ -991,7 +1039,7 @@ fun DetailScreen(
                                     Text(
                                         text = meta,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White.copy(alpha = 0.80f)
+                                        color = if (light) AppColors.TextSecondary else Color.White.copy(alpha = 0.80f)
                                     )
                                 }
                             }
@@ -1005,7 +1053,8 @@ fun DetailScreen(
                                 resolution = badgeInfo.resolution,
                                 hdr = badgeInfo.hdr,
                                 codec = badgeInfo.codec,
-                                audio = badgeInfo.audio
+                                audio = badgeInfo.audio,
+                                light = light
                             )
                         }
                     }
@@ -1049,7 +1098,7 @@ fun DetailScreen(
                             Text(
                                 text = PlayerFactory.formatBytes(size),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.68f),
+                                color = if (light) AppColors.TextTertiary else Color.White.copy(alpha = 0.68f),
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.weight(0.28f)
                             )
@@ -1065,21 +1114,26 @@ fun DetailScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(Radius.Md)
-                                .background(Brush.verticalGradient(DetailGlassStops))
-                                .border(
-                                    1.dp,
+                                // 已收藏态保留红色选中描边，不被材质档位覆盖（只给未收藏态接玻璃）
+                                .then(
                                     if (fav) {
-                                        SolidColor(ButtonMaterial.FavoriteRed.copy(alpha = 0.58f))
+                                        Modifier
+                                            .background(Brush.verticalGradient(DetailGlassStops))
+                                            .border(1.dp, SolidColor(ButtonMaterial.FavoriteRed.copy(alpha = 0.58f)), Radius.Md)
                                     } else {
-                                        DetailGlassEdge
-                                    },
-                                    Radius.Md
+                                        Modifier.phoneGlass(
+                                            Radius.Md,
+                                            Modifier.background(Brush.verticalGradient(DetailGlassStops))
+                                                .border(1.dp, DetailGlassEdge, Radius.Md)
+                                        )
+                                    }
                                 )
                         ) {
                             Icon(
                                 if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (fav) "取消收藏" else "收藏",
-                                tint = if (fav) ButtonMaterial.FavoriteRed else Color.White
+                                tint = if (fav) ButtonMaterial.FavoriteRed
+                                else if (light) AppColors.TextPrimary else Color.White
                             )
                         }
 
@@ -1090,13 +1144,14 @@ fun DetailScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(Radius.Md)
-                                .background(Brush.verticalGradient(DetailGlassStops))
-                                .border(1.dp, DetailGlassEdge, Radius.Md)
+                                .phoneGlass(Radius.Md, Modifier.background(Brush.verticalGradient(DetailGlassStops))
+                                .border(1.dp, DetailGlassEdge, Radius.Md))
                         ) {
                             Icon(
                                 Icons.Filled.Fullscreen,
                                 contentDescription = "全屏海报",
-                                tint = Color.White.copy(alpha = if (fullscreenPosters.isNotEmpty()) 1f else 0.4f)
+                                tint = (if (light) AppColors.TextPrimary else Color.White)
+                                    .copy(alpha = if (fullscreenPosters.isNotEmpty()) 1f else 0.4f)
                             )
                         }
                     }
@@ -1123,15 +1178,20 @@ fun DetailScreen(
                                 }
                             )
                             if (descExpanded || descOverflow) {
-                                Text(
-                                    if (descExpanded) "收起" else "展开更多",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = AppColors.Brand,
-                                    modifier = Modifier
+                                Box(
+                                    Modifier
+                                        .heightIn(min = 44.dp)
                                         .clip(Radius.Sm)
-                                        .clickable { descExpanded = !descExpanded }
-                                        .padding(horizontal = 2.dp, vertical = 8.dp)
-                                )
+                                        .clickable { descExpanded = !descExpanded },
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        if (descExpanded) "收起" else "展开更多",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AppColors.BrandInk,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1211,20 +1271,26 @@ fun DetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(seasons) { s ->
+                                val glass = LocalEffect.current != PhoneEffect.CLASSIC
+                                val selected = selectedSeason == s
                                 FilterChip(
-                                    selected = selectedSeason == s,
+                                    selected = selected,
                                     onClick = { selectedSeason = s },
                                     label = { Text("第 $s 季") },
+                                    shape = DetailChipShape,
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = AppColors.Brand,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = Color.White.copy(alpha = 0.10f),
+                                        selectedLabelColor = AppColors.OnBrand,
+                                        containerColor = if (glass) glassChipContainer()
+                                        else if (light) AppColors.SurfaceHi else Color.White.copy(alpha = 0.10f),
                                         labelColor = PageTextSecondary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
-                                        selected = selectedSeason == s,
-                                        borderColor = Color.White.copy(alpha = 0.28f),
+                                        selected = selected,
+                                        borderColor = if (glass) glassChipBorder()
+                                        else if (light) Color.Black.copy(alpha = 0.12f)
+                                        else Color.White.copy(alpha = 0.28f),
                                         selectedBorderColor = Color.Transparent
                                     )
                                 )
@@ -1259,33 +1325,40 @@ fun DetailScreen(
                             if (Prefs.skipIntroEnabled && item.seriesKey.isNotBlank()) {
                                 val introMs = item.introSkipMs
                                 val brand = AppColors.Brand
+                                val brandInk = AppColors.BrandInk
+                                val introConfigured = introMs > 0
                                 Text(
-                                    text = if (introMs > 0) "跳过片头 ${fmtIntroMs(introMs)}"
+                                    text = if (introConfigured) "跳过片头 ${fmtIntroMs(introMs)}"
                                     else "跳过片头",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (introMs > 0) brand else PageTextSecondary,
+                                    color = if (introConfigured) brandInk else PageTextSecondary,
                                     modifier = Modifier
                                         .padding(start = 10.dp)
                                         .clip(Radius.Pill)
-                                        .background(
-                                            if (introMs > 0) {
-                                                Brush.verticalGradient(
-                                                    listOf(brand.copy(alpha = 0.28f), brand.copy(alpha = 0.14f))
-                                                )
+                                        .then(
+                                            if (introConfigured) {
+                                                // 已配置态是「选中」语义，固定品牌色胶囊，不接材质档位覆盖
+                                                Modifier
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(brand.copy(alpha = 0.28f), brand.copy(alpha = 0.14f))
+                                                        )
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        Brush.verticalGradient(
+                                                            listOf(brand.copy(alpha = 0.70f), brand.copy(alpha = 0.35f))
+                                                        ),
+                                                        Radius.Pill
+                                                    )
                                             } else {
-                                                Brush.verticalGradient(DetailGlassStops)
+                                                Modifier.phoneGlass(
+                                                    Radius.Pill,
+                                                    Modifier
+                                                        .background(Brush.verticalGradient(DetailGlassStops))
+                                                        .border(1.dp, DetailGlassEdge, Radius.Pill)
+                                                )
                                             }
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (introMs > 0) {
-                                                Brush.verticalGradient(
-                                                    listOf(brand.copy(alpha = 0.70f), brand.copy(alpha = 0.35f))
-                                                )
-                                            } else {
-                                                DetailGlassEdge
-                                            },
-                                            Radius.Pill
                                         )
                                         .clickable { showSkipSheet = true }
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1309,8 +1382,10 @@ fun DetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(playSources) { src ->
+                                    val glass = LocalEffect.current != PhoneEffect.CLASSIC
+                                    val selected = selectedPlaySource == src
                                     FilterChip(
-                                        selected = selectedPlaySource == src,
+                                        selected = selected,
                                         onClick = {
                                             // 换源前记住「用户要看的是哪一集」：旧分集行继续挂在
                                             // resumeEpisode 上的话，换了网盘再按「继续观看」会播回上一条源。
@@ -1333,16 +1408,20 @@ fun DetailScreen(
                                             }
                                         },
                                         label = { Text(src, maxLines = 1) },
+                                        shape = DetailChipShape,
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = AppColors.Brand,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = Color.White.copy(alpha = 0.10f),
+                                            selectedLabelColor = AppColors.OnBrand,
+                                            containerColor = if (glass) glassChipContainer()
+                                            else if (light) AppColors.SurfaceHi else Color.White.copy(alpha = 0.10f),
                                             labelColor = PageTextSecondary
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
-                                            selected = selectedPlaySource == src,
-                                            borderColor = Color.White.copy(alpha = 0.28f),
+                                            selected = selected,
+                                            borderColor = if (glass) glassChipBorder()
+                                            else if (light) Color.Black.copy(alpha = 0.12f)
+                                            else Color.White.copy(alpha = 0.28f),
                                             selectedBorderColor = Color.Transparent
                                         )
                                     )
@@ -1372,16 +1451,29 @@ fun DetailScreen(
                                     items(episodePageCount) { p ->
                                         val from = p * episodePageSize + 1
                                         val to = minOf((p + 1) * episodePageSize, visibleEpisodes.size)
+                                        val glass = LocalEffect.current != PhoneEffect.CLASSIC
+                                        val selected = episodePage == p
                                         FilterChip(
-                                            selected = episodePage == p,
+                                            selected = selected,
                                             onClick = { episodePage = p },
                                             label = { Text("$from-$to") },
+                                            shape = DetailChipShape,
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = AppColors.Brand,
-                                                selectedLabelColor = Color.White,
-                                                containerColor = PageSurfaceHi,
+                                                selectedLabelColor = AppColors.OnBrand,
+                                                containerColor = if (glass) glassChipContainer() else PageSurfaceHi,
                                                 labelColor = PageTextSecondary
-                                            )
+                                            ),
+                                            border = if (glass) {
+                                                FilterChipDefaults.filterChipBorder(
+                                                    enabled = true,
+                                                    selected = selected,
+                                                    borderColor = glassChipBorder(),
+                                                    selectedBorderColor = Color.Transparent
+                                                )
+                                            } else {
+                                                FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                                            }
                                         )
                                     }
                                 }
@@ -1559,32 +1651,45 @@ fun DetailScreen(
             exit = fadeOut(tween(Motion.FAST)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 18.dp, end = 16.dp)
+                .padding(top = 11.dp, end = 6.dp)
         ) {
             Box {
-                IconButton(
-                    onClick = {
-                        scrapeError = ""
-                        showMoreMenu = true
-                    },
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(34.dp)
+                Box(
+                    Modifier
+                        .size(48.dp)
                         .clip(Radius.Md)
-                        .background(Brush.verticalGradient(DetailGlassStops))
-                        .border(1.dp, DetailGlassEdge, Radius.Md)
+                        .clickable {
+                            scrapeError = ""
+                            showMoreMenu = true
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = "更多",
-                        modifier = Modifier.size(20.dp),
-                        tint = Color.White
-                    )
+                    Box(
+                        Modifier
+                            .width(28.dp)
+                            .height(34.dp)
+                            .clip(Radius.Md)
+                            // 浮在海报上的控件不跟颜色模式翻面：同首页 Hero 顶栏口径，恒暗玻璃 + 白图标，
+                            // 否则浅色模式下深色图标落到深色海报上就读不出来
+                            .phoneGlass(Radius.Md, Modifier.background(Brush.verticalGradient(DetailGlassStops))
+                            .border(1.dp, DetailGlassEdge, Radius.Md), dark = true),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = "更多",
+                            modifier = Modifier.size(20.dp),
+                            tint = Color.White
+                        )
+                    }
                 }
                 DropdownMenu(
                     expanded = showMoreMenu,
                     onDismissRequest = { showMoreMenu = false },
-                    containerColor = AppColors.SurfaceHi
+                    modifier = if (LocalEffect.current == PhoneEffect.CLASSIC) Modifier
+                    else Modifier.phoneGlass(Radius.Md, dense = true),
+                    containerColor = if (LocalEffect.current == PhoneEffect.CLASSIC) AppColors.SurfaceHi
+                    else Color.Transparent
                 ) {
                     DropdownMenuItem(
                         text = { Text("刮削", color = AppColors.TextPrimary) },
@@ -1621,19 +1726,27 @@ private fun ManualScrapeSheet(
         unfocusedBorderColor = AppColors.SurfaceHi
     )
 
+    // 玻璃底画在内容根节点上：不能挂 ModalBottomSheet 的 modifier，那一层在
+    // draggableAnchors 偏移节点外侧，背景会被留在屏幕顶部、内容却在底部。
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = AppColors.Surface
+        containerColor = Color.Transparent,
+        shape = DetailSheetShape,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .phoneGlass(DetailSheetShape, Modifier.background(AppColors.Surface, DetailSheetShape), dense = true)
+                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             Text(
                 "手动刮削",
                 style = MaterialTheme.typography.titleLarge,
@@ -1671,17 +1784,30 @@ private fun ManualScrapeSheet(
                     MediaKind.SERIES to "电视剧",
                     "ANIME" to "动漫"
                 ).forEach { (value, label) ->
+                    val glass = LocalEffect.current != PhoneEffect.CLASSIC
+                    val selected = kind == value
                     FilterChip(
-                        selected = kind == value,
+                        selected = selected,
                         onClick = { if (!submitting) kind = value },
                         enabled = !submitting,
                         label = { Text(label) },
+                        shape = DetailChipShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
+                            selectedLabelColor = AppColors.OnBrand,
+                            containerColor = if (glass) glassChipContainer() else AppColors.SurfaceHi,
                             labelColor = AppColors.TextSecondary
-                        )
+                        ),
+                        border = if (glass) {
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = !submitting,
+                                selected = selected,
+                                borderColor = glassChipBorder(),
+                                selectedBorderColor = Color.Transparent
+                            )
+                        } else {
+                            FilterChipDefaults.filterChipBorder(enabled = !submitting, selected = selected)
+                        }
                     )
                 }
             }
@@ -1711,15 +1837,22 @@ private fun SkipIntroSheet(currentMs: Long, onDismiss: () -> Unit, onPick: (Long
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = AppColors.Surface
+        containerColor = Color.Transparent,
+        shape = DetailSheetShape,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .phoneGlass(DetailSheetShape, Modifier.background(AppColors.Surface, DetailSheetShape), dense = true)
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             Text(
                 "跳过片头（全剧生效，只需配置一次）",
                 style = MaterialTheme.typography.titleMedium,
@@ -1731,16 +1864,29 @@ private fun SkipIntroSheet(currentMs: Long, onDismiss: () -> Unit, onPick: (Long
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 presets.forEach { (ms, label) ->
+                    val glass = LocalEffect.current != PhoneEffect.CLASSIC
+                    val selected = currentMs == ms
                     FilterChip(
-                        selected = currentMs == ms,
+                        selected = selected,
                         onClick = { onPick(ms) },
                         label = { Text(label) },
+                        shape = DetailChipShape,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
+                            selectedLabelColor = AppColors.OnBrand,
+                            containerColor = if (glass) glassChipContainer() else AppColors.SurfaceHi,
                             labelColor = AppColors.TextSecondary
-                        )
+                        ),
+                        border = if (glass) {
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = glassChipBorder(),
+                                selectedBorderColor = Color.Transparent
+                            )
+                        } else {
+                            FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                        }
                     )
                 }
             }
@@ -1819,19 +1965,24 @@ private fun detailMeta(item: MediaEntity, rating: Double = item.rating): String 
     return parts.joinToString("  ·  ")
 }
 
-/** 类型胶囊标签：电影 / 剧集 / 集数，半透明底叠在海报上仍清晰 */
+/** 类型胶囊标签：电影 / 剧集 / 集数，半透明底叠在海报上仍清晰（浅色模式翻成淡黑底 + 深色字） */
 @Composable
 private fun TypeChip(label: String) {
+    val light = AppColors.lightOn()
     Box(
         Modifier
             .clip(Radius.Pill)
-            .background(Color.White.copy(alpha = 0.20f))
+            .phoneGlass(
+                Radius.Pill,
+                Modifier.background(if (light) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.20f)),
+                dark = !light
+            )
             .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+            color = if (light) AppColors.TextPrimary else Color.White,
             fontWeight = FontWeight.Medium
         )
     }
@@ -1906,8 +2057,8 @@ private fun EpisodeCard(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Brush.verticalGradient(DetailGlassStops))
-                .border(1.dp, DetailGlassEdge, shape)
+                .phoneGlass(shape, Modifier.background(Brush.verticalGradient(DetailGlassStops))
+                .border(1.dp, DetailGlassEdge, shape), dense = true)
                 .then(if (focused) Modifier.border(2.dp, AppColors.Brand, shape) else Modifier)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 .focusable()
@@ -1921,8 +2072,8 @@ private fun EpisodeCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.verticalGradient(DetailGlassStops))
-            .border(1.dp, DetailGlassEdge, shape)
+            .phoneGlass(shape, Modifier.background(Brush.verticalGradient(DetailGlassStops))
+            .border(1.dp, DetailGlassEdge, shape), dense = true)
             .then(if (focused) Modifier.border(2.dp, AppColors.Brand, shape) else Modifier)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .focusable()
@@ -1933,7 +2084,7 @@ private fun EpisodeCard(
         Text(
             text = if (episode.episode > 0) "E%02d".format(episode.episode) else "•",
             style = MaterialTheme.typography.labelMedium,
-            color = if (playing) AppColors.Brand else PageTextTertiary
+            color = if (playing) AppColors.BrandInk else PageTextTertiary
         )
         Column(Modifier.weight(1f)) {
             Text(
@@ -1950,7 +2101,10 @@ private fun EpisodeCard(
                         .fillMaxWidth()
                         .height(2.5.dp)
                         .clip(Radius.Pill)
-                        .background(Color.White.copy(alpha = 0.2f))
+                        .background(
+                            if (AppColors.lightOn()) Color.Black.copy(alpha = 0.12f)
+                            else Color.White.copy(alpha = 0.2f)
+                        )
                 ) {
                     Box(
                         Modifier
@@ -2114,8 +2268,8 @@ private fun PosterFullscreenLayer(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.32f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .phoneGlass(CircleShape, Modifier.background(Color.Black.copy(alpha = 0.32f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), dark = true)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
@@ -2127,8 +2281,8 @@ private fun PosterFullscreenLayer(
                 Box(
                     Modifier
                         .clip(Radius.Pill)
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), Radius.Pill)
+                        .phoneGlass(Radius.Pill, Modifier.background(Color.Black.copy(alpha = 0.34f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), Radius.Pill), dark = true)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -2298,7 +2452,7 @@ private fun PosterFullscreenLayer(
                         color = Color.White.copy(alpha = 0.86f),
                         modifier = Modifier
                             .clip(Radius.Pill)
-                            .background(Color.Black.copy(alpha = 0.36f))
+                            .phoneGlass(Radius.Pill, Modifier.background(Color.Black.copy(alpha = 0.36f)), dark = true)
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }

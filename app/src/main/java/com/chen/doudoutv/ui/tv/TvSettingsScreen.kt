@@ -165,7 +165,6 @@ fun TvSettingsScreen(
     LaunchedEffect(engineTick) { vm.refreshScrapeEngine() }
 
     // 条数查的是 scraped_meta 表，不能在组合期同步读库；下面的 resumeTick effects 里填
-    var cacheCount by remember { mutableStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
     var imageCache by remember { mutableStateOf(0L) }
     // 视频缓存的档位与占用：同上，写 Prefs 不会触发重组，选中态得自己留一份
@@ -201,7 +200,6 @@ fun TvSettingsScreen(
     LaunchedEffect(resumeTick) {
         imageCache = withContext(Dispatchers.IO) { AppCache.sizeBytes(ctx) }
         videoCache = withContext(Dispatchers.IO) { VideoCache.usedBytes() }
-        cacheCount = vm.scrapeCacheSize()
     }
 
     // 侧栏 ↔ 详情的交棒：跨功能区跳焦必须延后一帧（同步跳会被当成本帧输入吞掉），
@@ -222,23 +220,6 @@ fun TvSettingsScreen(
         Icons.Outlined.Insights, Icons.Outlined.Tune, Icons.Outlined.Smartphone,
         Icons.Outlined.Storage, Icons.Outlined.AutoAwesome, Icons.Outlined.Info
     )
-    val summaries = listOf(
-        "${sources.size} 来源 · $libraryCount 条",
-        "${AppPalette.current.label} · ${posterSize.label()} · ${cardMotion.label()}",
-        "${if (skipIntro) "跳过片头已开启" else "跳过片头已关闭"} · ${playerKernelLabel(playerKernel)}",
-        if (videoCache > 0) "${videoTier.label} · 已用 ${PlayerFactory.formatBytes(videoCache)}" else videoTier.label,
-        if (tmdbOn) "TMDB 已开启" else "TMDB 已关闭",
-        APP_VERSION_LABEL
-    )
-    val descs = listOf(
-        "媒体库与来源的当前规模。",
-        "布局、焦点动效与主题色，改动即时生效，档位按 OK 展开选择。",
-        "自动跳过片头与播放内核切换，改动即时生效。",
-        "看过的内容在本机留一份：往回拖进度、重看同一集不再重复下载，看完的自动删。",
-        "自动补全海报、评分、简介与演职员。",
-        "版本、功能与实现说明。"
-    )
-
     // 光晕画在不滚动的外层：挂在 verticalScroll 节点上会跟内容一起滚走，滚到底就只剩纯黑。
     // 背景与顶栏让位由外壳负责：嵌入时 NfScaffold 画 themeBackdrop 并在顶部留出导航条高度，
     // 经典版（无外壳）自己包一层 themeBackdrop，保持原来的全屏独立页。
@@ -299,7 +280,6 @@ fun TvSettingsScreen(
                     titles.forEachIndexed { i, title ->
                         TvSettingsRailItem(
                             title = title,
-                            summary = summaries[i],
                             icon = icons[i],
                             selected = selected == i,
                             focusRequester = railFocus[i],
@@ -371,8 +351,6 @@ fun TvSettingsScreen(
                         color = TvText.Title,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Text(descs[selected], style = MaterialTheme.typography.bodySmall, color = TvText.Meta)
                     Spacer(Modifier.height(18.dp))
                     Column(
                         Modifier.widthIn(max = 720.dp),
@@ -395,7 +373,6 @@ fun TvSettingsScreen(
                                 if (!wide) {
                                     TvSettingRow(
                                         title = "强制 TV 模式",
-                                        hint = "手机上开启可模拟 TV 界面布局，重启后生效",
                                         focusRequester = paneFirstFocus,
                                         onClick = {
                                             forceTv = !forceTv
@@ -411,35 +388,30 @@ fun TvSettingsScreen(
                                 // 档位收进弹窗：右栏只留「当前值」，OK 键才展开对应的那一组
                                 TvSettingRow(
                                     title = "缩略图大小",
-                                    hint = null,
                                     focusRequester = posterAnchor,
                                     value = posterSize.label(),
                                     onClick = { choice = SettingChoice.PosterSize to posterAnchor }
                                 )
                                 TvSettingRow(
                                     title = "移动效果",
-                                    hint = "焦点卡怎么动：只有图片放大，或整卡上抬",
                                     focusRequester = motionFocus,
                                     value = cardMotion.label(),
                                     onClick = { choice = SettingChoice.CardMotion to motionFocus }
                                 )
                                 TvSettingRow(
                                     title = "主题色",
-                                    hint = null,
                                     focusRequester = themeFocus,
                                     value = AppPalette.current.label,
                                     onClick = { choice = SettingChoice.Theme to themeFocus }
                                 )
                                 TvSettingRow(
                                     title = "颜色模式",
-                                    hint = "浅色为亮底界面，暗色为暗底界面，选中即生效",
                                     focusRequester = modeFocus,
                                     value = if (AppColors.lightOn()) "浅色" else "暗色",
                                     onClick = { choice = SettingChoice.ThemeMode to modeFocus }
                                 )
                                 TvSettingRow(
                                     title = "应用图标",
-                                    hint = "切换桌面图标样式，重启后生效",
                                     focusRequester = iconFocus,
                                     value = appIcon.label,
                                     onClick = { choice = SettingChoice.AppIcon to iconFocus }
@@ -449,7 +421,6 @@ fun TvSettingsScreen(
                             2 -> {
                                 TvSettingRow(
                                     title = "自动跳过片头",
-                                    hint = "开启后剧集详情页与播放器显示「跳过片头」按钮；关闭则不显示、也不再自动跳过",
                                     focusRequester = paneFirstFocus,
                                     value = if (skipIntro) "已开启" else "已关闭",
                                     accent = skipIntro,
@@ -460,7 +431,6 @@ fun TvSettingsScreen(
                                 )
                                 TvSettingRow(
                                     title = "播放内核",
-                                    hint = "FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原自研 Exo 直连。改动在下次进播放器时生效。",
                                     value = playerKernelLabel(playerKernel),
                                     onClick = { choice = SettingChoice.PlayerKernel to paneFirstFocus }
                                 )
@@ -469,14 +439,12 @@ fun TvSettingsScreen(
                             3 -> {
                                 TvSettingRow(
                                     title = "视频缓存容量上限",
-                                    hint = null,
                                     focusRequester = paneFirstFocus,
                                     value = videoTier.label,
                                     onClick = { choice = SettingChoice.VideoTier to paneFirstFocus }
                                 )
                                 TvSettingAction(
                                     title = "视频缓存占用：${PlayerFactory.formatBytes(videoCache)}",
-                                    hint = "看过的内容在本机留一份：往回拖进度、重看同一集不再重复下载；看完的自动删",
                                     actionLabel = "清空",
                                     onClick = {
                                         scope.launch {
@@ -489,7 +457,6 @@ fun TvSettingsScreen(
                                 )
                                 TvSettingAction(
                                     title = "图片缓存占用：${PlayerFactory.formatBytes(imageCache)}",
-                                    hint = "封面与海报的本地副本，清除后浏览时重新下载",
                                     actionLabel = "清除",
                                     onClick = {
                                         // 清缓存与读体积都是磁盘操作，都不该压在按钮点击里跑主线程
@@ -507,7 +474,6 @@ fun TvSettingsScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TvSettingRow(
                                         title = "使用 TMDB 刮削",
-                                        hint = "开启后自动补全海报、评分、简介与演职员",
                                         focusRequester = paneFirstFocus,
                                         onClick = {
                                             tmdbOn = !tmdbOn
@@ -563,14 +529,12 @@ fun TvSettingsScreen(
 
                                 TvSettingAction(
                                     title = "刮削缓存",
-                                    hint = "已记住 $cacheCount 部影片，同名同年不再联网重刮",
                                     actionLabel = if (clearing) "清除中…" else "清除缓存",
                                     onClick = {
                                         if (clearing) return@TvSettingAction
                                         clearing = true
                                         scope.launch {
                                             vm.clearScrapeCache()
-                                            cacheCount = vm.scrapeCacheSize()
                                             clearing = false
                                         }
                                     }
@@ -641,7 +605,6 @@ fun TvSettingsScreen(
                     label = { it.label() },
                     selected = posterSize,
                     dot = null,
-                    hint = null,
                     onPick = { Prefs.posterSize = it; posterSize = it },
                     onDismiss = dismiss
                 )
@@ -652,8 +615,6 @@ fun TvSettingsScreen(
                     label = { it.label() },
                     selected = cardMotion,
                     dot = null,
-                    hint = "放大：只有图片放大 5%，片名一动不动。上抬：整卡不放大，往上抬 12dp。" +
-                        "两档都留在行内 14dp 余量里，超出会被容器裁掉一条边。",
                     onPick = { Prefs.tvCardMotion = it; cardMotion = it },
                     onDismiss = dismiss
                 )
@@ -664,7 +625,6 @@ fun TvSettingsScreen(
                     label = { it.label },
                     selected = AppPalette.current,
                     dot = { it.brandFor(AppColors.lightOn()) },
-                    hint = "只换强调色与背景氛围，文字层级和中性底色保持不变。",
                     onPick = { AppPalette.select(it.id) },
                     onDismiss = dismiss
                 )
@@ -675,7 +635,6 @@ fun TvSettingsScreen(
                     label = { it.label },
                     selected = videoTier,
                     dot = null,
-                    hint = "只给看过的网盘内容留一份，看完的自动删，超出上限先清最久没看的。",
                     onPick = { t ->
                         val previous = Prefs.videoCacheTier
                         if (previous != t) {
@@ -701,7 +660,6 @@ fun TvSettingsScreen(
                     selected = if (AppColors.themeMode == Prefs.ThemeMode.LIGHT)
                         Prefs.ThemeMode.LIGHT else Prefs.ThemeMode.DARK,
                     dot = null,
-                    hint = "浅色为亮底界面，暗色为暗底界面，选中即生效。",
                     onPick = {
                         Prefs.themeMode = it
                         AppColors.themeMode = it
@@ -715,7 +673,6 @@ fun TvSettingsScreen(
                     label = { playerKernelLabel(it) },
                     selected = playerKernel,
                     dot = null,
-                    hint = "FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原自研 Exo 直连。改动在下次进播放器时生效。",
                     onPick = { Prefs.playerKernel = it; playerKernel = it },
                     onDismiss = dismiss
                 )
@@ -727,7 +684,6 @@ fun TvSettingsScreen(
                     label = { it.label },
                     selected = appIcon,
                     dot = null,
-                    hint = "切换后重启应用生效。",
                     preview = { icon ->
                         Image(
                             painter = painterResource(icon.previewRes),
@@ -780,7 +736,6 @@ private fun <T> TvChoiceDialog(
     label: (T) -> String,
     selected: T,
     dot: ((T) -> Color)?,
-    hint: String?,
     preview: (@Composable (T) -> Unit)? = null,
     onPick: (T) -> Unit,
     onDismiss: () -> Unit
@@ -854,9 +809,6 @@ private fun <T> TvChoiceDialog(
                         // 末行不足补等宽空位，保证每颗档位一样宽
                         repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                }
-                if (hint != null) {
-                    Text(hint, style = MaterialTheme.typography.labelMedium, color = TvText.Meta)
                 }
             }
         }
@@ -976,7 +928,6 @@ private fun TvChoiceOption(
 @Composable
 private fun TvSettingsRailItem(
     title: String,
-    summary: String,
     icon: ImageVector,
     selected: Boolean,
     focusRequester: FocusRequester,
@@ -1019,20 +970,13 @@ private fun TvSettingsRailItem(
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (active) TvText.Title else TvText.Body,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-            )
-            Text(
-                summary,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) AppColors.BrandSoft else TvText.Muted,
-                maxLines = 1
-            )
-        }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            color = if (active) TvText.Title else TvText.Body,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+        )
         if (focused) {
             Icon(Icons.Outlined.ChevronRight, null, tint = TvText.Title, modifier = Modifier.size(16.dp))
         }
@@ -1120,7 +1064,6 @@ private fun TvStatRow(label: String, value: String) {
 @Composable
 private fun TvSettingRow(
     title: String,
-    hint: String?,
     focusRequester: FocusRequester? = null,
     onClick: (() -> Unit)? = null,
     value: String? = null,
@@ -1145,16 +1088,12 @@ private fun TvSettingRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = TvText.Title)
-            if (hint != null) {
-                Text(
-                    hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TvText.Meta
-                )
-            }
-        }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            color = TvText.Title
+        )
         if (value != null) {
             Text(
                 value,
@@ -1169,7 +1108,6 @@ private fun TvSettingRow(
 @Composable
 private fun TvSettingAction(
     title: String,
-    hint: String?,
     actionLabel: String,
     onClick: () -> Unit
 ) {
@@ -1177,21 +1115,12 @@ private fun TvSettingAction(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = TvText.Title
-            )
-            if (hint != null) {
-                Text(
-                    hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TvText.Meta,
-                    maxLines = 2
-                )
-            }
-        }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall,
+            color = TvText.Title
+        )
         Spacer(Modifier.width(16.dp))
         TvPillButton(text = actionLabel, primary = false, size = TvButtonSize.Md, onClick = onClick)
     }

@@ -210,22 +210,31 @@ internal fun posterFocusColorOf(bitmap: Bitmap, boxAspect: Float): Color {
 }
 
 /**
- * 手机端整页底色：保留聚焦色的色相与饱和度，只把明度压到页面可用的暗档。
+ * 手机端整页底色：保留聚焦色的色相与饱和度，只把明度压到页面可用的档位。
+ *
+ * 暗色压到可用的暗档（0.34 / 0.14）；浅色反过来提到高明度粉彩（0.965 / 0.90），
+ * 同时压低饱和度，让深色正文落在海报主色的淡色版上仍然清晰。
  *
  * 旧版给饱和度设了 0.34 下限：黑白/灰调海报的聚焦色是中性灰，被硬拉到 0.34 饱和度
  * 后会变成一整页暗红/暗彩，海报上根本没有这个颜色。
  */
-internal fun phonePageTonesOf(focus: Color): Pair<Color, Color> {
+internal fun phonePageTonesOf(focus: Color, light: Boolean = false): Pair<Color, Color> {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(focus.toArgb(), hsv)
 
     val topHsv = hsv.copyOf()
-    topHsv[1] = (topHsv[1] * 0.96f).coerceAtMost(0.80f)
-    topHsv[2] = 0.34f
-
     val bottomHsv = hsv.copyOf()
-    bottomHsv[1] = (bottomHsv[1] * 0.90f).coerceAtMost(0.72f)
-    bottomHsv[2] = 0.14f
+    if (light) {
+        topHsv[1] = (topHsv[1] * 0.40f).coerceAtMost(0.24f)
+        topHsv[2] = 0.965f
+        bottomHsv[1] = (bottomHsv[1] * 0.34f).coerceAtMost(0.18f)
+        bottomHsv[2] = 0.90f
+    } else {
+        topHsv[1] = (topHsv[1] * 0.96f).coerceAtMost(0.80f)
+        topHsv[2] = 0.34f
+        bottomHsv[1] = (bottomHsv[1] * 0.90f).coerceAtMost(0.72f)
+        bottomHsv[2] = 0.14f
+    }
 
     return Color(android.graphics.Color.HSVToColor(topHsv)) to
         Color(android.graphics.Color.HSVToColor(bottomHsv))

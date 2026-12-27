@@ -81,8 +81,9 @@ fun SyncProgressBar(
         val w = size.width
         val glowH = size.height - barPx
 
+        // 轨道用当前模式的前景色低透明度：浅色页上白 5% 完全看不见
         drawRect(
-            color = Color.White.copy(alpha = 0.05f),
+            color = AppColors.TextPrimary.copy(alpha = 0.06f),
             topLeft = Offset.Zero,
             size = Size(w, barPx)
         )

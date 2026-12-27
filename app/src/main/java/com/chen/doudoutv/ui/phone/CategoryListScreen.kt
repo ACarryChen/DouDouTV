@@ -42,9 +42,14 @@ import com.chen.doudoutv.data.tvbox.TvBoxClient
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.PrecomposeWindow
 import com.chen.doudoutv.ui.ReturnSpot
+import com.chen.doudoutv.ui.components.phoneGlass
 import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
+import com.chen.doudoutv.ui.theme.themeBackdrop
 import kotlinx.coroutines.launch
+
+private val CategoryHeaderShape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp)
+private val CategoryCountShape = RoundedCornerShape(14.dp)
 
 /**
  * 聚合网盘搜索的资源列表页。
@@ -83,13 +88,16 @@ fun CategoryListScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Bg)
+            // 与首页/来源/设置等页面统一走主题光晕背景（此前只在极光开关打开时才铺，
+            // 关掉极光后本页退成纯色底，和其余页面明显不一致）
+            .themeBackdrop()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .background(AppColors.SurfaceHi),
+                .clip(CategoryHeaderShape)
+                .phoneGlass(CategoryHeaderShape, Modifier.background(AppColors.SurfaceHi), dense = true),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp)) {
@@ -113,8 +121,8 @@ fun CategoryListScreen(
                     fontSize = 12.sp, color = AppColors.TextSecondary,
                     modifier = Modifier
                         .padding(end = 16.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AppColors.Surface)
+                        .clip(CategoryCountShape)
+                        .phoneGlass(CategoryCountShape, Modifier.background(AppColors.Surface), dense = true)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -146,7 +154,7 @@ fun CategoryListScreen(
                                 items = list
                                 error = if (list.isEmpty()) "暂无内容" else null
                             }
-                        }) { Text("重试", color = AppColors.Brand) }
+                        }) { Text("重试", color = AppColors.BrandInk) }
                     }
                 }
             }
@@ -201,7 +209,6 @@ private fun CategoryRowItem(vod: TvBoxClient.Vod, busy: Boolean, onClick: () -> 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(AppColors.Bg)
             .clickable { onClick() }
     ) {
         Row(

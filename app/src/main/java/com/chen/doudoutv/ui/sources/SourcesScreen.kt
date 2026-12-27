@@ -1,6 +1,16 @@
 package com.chen.doudoutv.ui.sources
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,30 +21,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,12 +65,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,114 +89,85 @@ import com.chen.doudoutv.data.model.SourceKind
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
-import com.chen.doudoutv.ui.components.appCardSurface
 import com.chen.doudoutv.ui.components.GlassBarClearance
+import com.chen.doudoutv.ui.components.LocalEffect
+import com.chen.doudoutv.ui.components.PhoneEffect
+import com.chen.doudoutv.ui.components.appCardSurface
+import com.chen.doudoutv.ui.components.drawTiltSheen
+import com.chen.doudoutv.ui.components.glassChipBorder
+import com.chen.doudoutv.ui.components.glassChipContainer
+import com.chen.doudoutv.ui.components.phoneGlass
+import com.chen.doudoutv.ui.components.rememberTiltState
+import com.chen.doudoutv.ui.components.tiltGesture
 import com.chen.doudoutv.ui.theme.AppColors
-import com.chen.doudoutv.ui.theme.themeBackdrop
+import com.chen.doudoutv.ui.theme.Edge
+import com.chen.doudoutv.ui.theme.Motion
 import com.chen.doudoutv.ui.theme.Radius
+import com.chen.doudoutv.ui.theme.themeBackdrop
 
 /**
- * 手机端来源管理。
- *
- * 与电视端 [TvSourcesScreen] 分离：手机屏幕窄、操作靠手指，
- * 所以卡片做成三行分层（状态/地址/统计），高危的删除收进 ⋯ 菜单并二次确认，
- * 添加入口放到底部通栏按钮，避免 FAB 挡住最后一张卡片。
- *
- * 数据只用 [SourceEntity] 现有字段 + 本地时间戳，不新增数据库列。
+ * 手机端来源管理：一级页是三类媒体入口，二级页只维护对应类型的来源。
+ * 添加来源放在二级页，删除等高风险操作仍收进 ⋯ 菜单并二次确认。
  */
 @Composable
 fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
     val sources by vm.sources.collectAsStateWithLifecycle()
+    var selectedKind by remember { mutableStateOf<SourceKind?>(null) }
     var showAdd by remember { mutableStateOf(false) }
+    var addKind by remember { mutableStateOf(SourceKind.TVBOX) }
     var editing by remember { mutableStateOf<SourceEntity?>(null) }
     var deleting by remember { mutableStateOf<SourceEntity?>(null) }
 
     val activeHomeId = vm.effectiveHomeSourceId()
-    val embys = remember(sources) { sources.filter { it.kind == SourceKind.EMBY } }
-    val tvboxes = remember(sources) { sources.filter { it.kind == SourceKind.TVBOX } }
-    val lives = remember(sources) { sources.filter { it.kind == SourceKind.LIVE } }
 
-    // 直播页空态「前往来源页录入」的跨页一次性意图：拉起添加弹窗并预选「直播源」
-    // 默认选 TVBox —— 它不需要服务器地址/登录，对新用户最友好；Emby 需要额外服务端
-    var addKind by remember { mutableStateOf(SourceKind.TVBOX) }
     val autoAdd by vm.autoAddSource.collectAsStateWithLifecycle()
     LaunchedEffect(autoAdd) {
         if (autoAdd) {
+            selectedKind = SourceKind.LIVE
             addKind = SourceKind.LIVE
             showAdd = true
             vm.consumeAutoAddSource()
         }
     }
-    // 弹窗收起后回落默认类型，之后手动「添加来源」仍从 TVBox 起
-    LaunchedEffect(showAdd) {
-        if (!showAdd) addKind = SourceKind.TVBOX
-    }
 
-    Scaffold(
-        containerColor = AppColors.Bg
-    ) { padding ->
-        // 光晕画在不滚动的外层：挂在 LazyColumn 上会跟内容一起滚走，滚到底就只剩纯黑
-        Box(Modifier.fillMaxSize().themeBackdrop()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp + GlassBarClearance),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                item {
-                    Header(onAdd = { showAdd = true })
-                }
+    BackHandler(enabled = selectedKind != null) { selectedKind = null }
 
-                if (sources.isEmpty()) {
-                    item { EmptySourceHint() }
+    Scaffold(containerColor = AppColors.Bg) { padding ->
+        Box(Modifier.fillMaxSize().themeBackdrop().padding(padding)) {
+            AnimatedContent(
+                targetState = selectedKind,
+                transitionSpec = {
+                    if (targetState != null) {
+                        (slideInHorizontally(tween(Motion.SLOW, easing = Motion.Ease)) { it / 5 } +
+                            fadeIn(tween(Motion.SLOW))) togetherWith
+                            (slideOutHorizontally(tween(Motion.SLOW, easing = Motion.Ease)) { -it / 8 } +
+                                fadeOut(tween(Motion.BASE)))
+                    } else {
+                        (slideInHorizontally(tween(Motion.SLOW, easing = Motion.Ease)) { -it / 5 } +
+                            fadeIn(tween(Motion.SLOW))) togetherWith
+                            (slideOutHorizontally(tween(Motion.SLOW, easing = Motion.Ease)) { it / 8 } +
+                                fadeOut(tween(Motion.BASE)))
+                    }
+                },
+                label = "sources_page",
+                modifier = Modifier.fillMaxSize()
+            ) { kind ->
+                if (kind == null) {
+                    SourcesRoot(onOpen = { selectedKind = it })
                 } else {
-                    if (embys.isNotEmpty()) {
-                        item { GroupLabel("Emby 媒体服务器", embys.size) }
-                        items(embys, key = { "emby-${it.id}" }) { src ->
-                            SourceCard(
-                                vm = vm,
-                                source = src,
-                                isActiveHome = src.id == activeHomeId,
-                                busy = vm.isSourceSyncing(src.id),
-                                onSync = { vm.scanOne(src) },
-                                onRelogin = { vm.reloginEmby(src) },
-                                onEdit = { editing = src },
-                                onToggle = { vm.toggleSourceEnabled(src) },
-                                onDelete = { deleting = src }
-                            )
-                        }
-                    }
-                    if (tvboxes.isNotEmpty()) {
-                        item { GroupLabel("TVBox 接口", tvboxes.size) }
-                        items(tvboxes, key = { "tvbox-${it.id}" }) { src ->
-                            SourceCard(
-                                vm = vm,
-                                source = src,
-                                isActiveHome = src.id == activeHomeId,
-                                busy = vm.isSourceSyncing(src.id),
-                                onSync = { vm.scanOne(src) },
-                                onRelogin = { vm.reloginEmby(src) },
-                                onEdit = { editing = src },
-                                onToggle = { vm.toggleSourceEnabled(src) },
-                                onDelete = { deleting = src }
-                            )
-                        }
-                    }
-                    if (lives.isNotEmpty()) {
-                        item { GroupLabel("直播源", lives.size) }
-                        items(lives, key = { "live-${it.id}" }) { src ->
-                            SourceCard(
-                                vm = vm,
-                                source = src,
-                                isActiveHome = src.id == activeHomeId,
-                                busy = vm.isSourceSyncing(src.id),
-                                onSync = { vm.scanOne(src) },
-                                onRelogin = { vm.reloginEmby(src) },
-                                onEdit = { editing = src },
-                                onToggle = { vm.toggleSourceEnabled(src) },
-                                onDelete = { deleting = src }
-                            )
-                        }
-                    }
+                    KindSourcesPage(
+                        vm = vm,
+                        kind = kind,
+                        sources = sources.filter { it.kind == kind },
+                        activeHomeId = activeHomeId,
+                        onBack = { selectedKind = null },
+                        onAdd = {
+                            addKind = kind
+                            showAdd = true
+                        },
+                        onEdit = { editing = it },
+                        onDelete = { deleting = it }
+                    )
                 }
             }
         }
@@ -186,6 +181,7 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
             onConfirm = { name, kind, location, user, pass ->
                 vm.addSource(name, kind, location, user, pass)
                 showAdd = false
+                selectedKind = kind
             }
         )
     }
@@ -197,6 +193,7 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
             onConfirm = { name, kind, location, user, pass ->
                 vm.updateSource(src.id, name, kind, location, user, pass)
                 editing = null
+                if (kind != src.kind) selectedKind = kind
             }
         )
     }
@@ -204,7 +201,8 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
     deleting?.let { src ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            containerColor = AppColors.Surface,
+            modifier = Modifier.phoneGlass(AlertDialogDefaults.shape, dense = true),
+            containerColor = if (LocalEffect.current == PhoneEffect.CLASSIC) AppColors.Surface else Color.Transparent,
             title = { Text("删除来源？", color = AppColors.TextPrimary) },
             text = {
                 Text(
@@ -233,67 +231,262 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
 }
 
 @Composable
-private fun Header(onAdd: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun SourcesRoot(onOpen: (SourceKind) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp + GlassBarClearance),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(Modifier.weight(1f)) {
+        item(key = "root-head") {
             Text(
-                "视频来源",
-                style = MaterialTheme.typography.headlineMedium,
-                color = AppColors.TextPrimary
-            )
-            Text(
-                "支持 Emby 媒体服务器、TVBox 接口与直播源",
-                style = MaterialTheme.typography.labelSmall,
-                color = AppColors.TextTertiary
+                "内容来源",
+                style = MaterialTheme.typography.displaySmall,
+                color = AppColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
-        // 「添加来源」放在顶栏右上角：原来它单独占一条底栏，
-        // 底栏里除了这一个按钮什么都没有，白占一整条、还把内容区切掉一块。
-        AppButton(
-            text = "添加来源",
-            onClick = onAdd,
-            variant = AppButtonVariant.Primary,
-            shape = Radius.Md,
-            icon = Icons.Filled.Add,
-            iconSize = 18.dp,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            textStyle = MaterialTheme.typography.labelMedium,
-            minHeight = 36.dp
-        )
+
+        items(SourceKind.entries, key = { "entry-${it.name}" }) { kind ->
+            KindEntryCard(kind = kind, onClick = { onOpen(kind) })
+        }
+
+        item(key = "root-note") {
+            Text(
+                "轻触入口进入来源列表",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                color = AppColors.TextTertiary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+            )
+        }
     }
 }
 
 @Composable
-private fun GroupLabel(title: String, count: Int) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun KindEntryCard(
+    kind: SourceKind,
+    onClick: () -> Unit
+) {
+    val accent = kindAccent(kind)
+    val light = AppColors.lightOn()
+    val tilt = rememberTiltState()
+    val shape = Radius.Lg
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .tiltGesture(tilt)
+            .graphicsLayer {
+                rotationX = tilt.rx
+                rotationY = tilt.ry
+                cameraDistance = 16f * density
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                scaleX = 1f + 0.012f * tilt.intensity
+                scaleY = 1f + 0.012f * tilt.intensity
+            }
+            .phoneGlass(shape, Modifier.appCardSurface(shape), dense = true)
+            .clip(shape)
+            .drawBehind { drawAccentDecor(accent, light) }
+            .clickable(onClick = onClick)
+            .drawWithContent {
+                drawContent()
+                drawTiltSheen(tilt, accent, light)
+            }
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.labelMedium,
-            color = AppColors.TextSecondary,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            "$count 个",
-            style = MaterialTheme.typography.labelSmall,
-            color = AppColors.TextTertiary
-        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 92.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val orbShape = RoundedCornerShape(15.dp)
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(orbShape)
+                    .background(accent.copy(alpha = if (light) 0.12f else 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.26f), orbShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    kindIcon(kind),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    kindShort(kind),
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                    color = accent,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    kindTitle(kind),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.SurfaceHi.copy(alpha = 0.55f))
+                    .border(1.dp, Edge.Hairline, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
     }
 }
 
-/** 状态圆点：停用=灰，Emby token 失效=橙，其余=绿。
- *  LIVE 源（m3u8/txt/json 频道列表）没有 token 字段，也没有 Emby 登录失效的概念，
- *  不能走 source.token.isBlank() 判断 —— LIVE 源 token 默认就是空字符串，
- *  会被误判成"登录失效"。只在 EMBY 分支里判断 token。 */
-private fun statusColor(source: SourceEntity): Color = when {
-    !source.enabled -> AppColors.TextTertiary
-    source.kind == SourceKind.EMBY && source.token.isBlank() -> AppColors.Warn
-    else -> AppColors.Ok
+@Composable
+private fun KindSourcesPage(
+    vm: LibraryViewModel,
+    kind: SourceKind,
+    sources: List<SourceEntity>,
+    activeHomeId: Long?,
+    onBack: () -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (SourceEntity) -> Unit,
+    onDelete: (SourceEntity) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        // 返回栏固定在顶部，不跟随下方卡片列表滚动（与分类页同一布局口径）
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 6.dp)
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(Radius.Md)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(Radius.Md)
+                        .background(AppColors.SurfaceHi.copy(alpha = 0.6f))
+                        .border(1.dp, Edge.Hairline, Radius.Md),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回来源入口",
+                        tint = AppColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                kindTitle(kind),
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            AppButton(
+                text = "添加",
+                onClick = onAdd,
+                variant = AppButtonVariant.Primary,
+                shape = Radius.Md,
+                icon = Icons.Filled.Add,
+                iconSize = 17.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                textStyle = MaterialTheme.typography.labelMedium,
+                minHeight = 44.dp
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp + GlassBarClearance),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (sources.isEmpty()) {
+                item(key = "kind-empty-${kind.name}") {
+                    KindEmptyHint(kind)
+                }
+            } else {
+                items(sources, key = { "${kind.name}-${it.id}" }) { src ->
+                    SourceCard(
+                        vm = vm,
+                        source = src,
+                        isActiveHome = src.id == activeHomeId,
+                        busy = vm.isSourceSyncing(src.id),
+                        onSync = { vm.scanOne(src) },
+                        onRelogin = { vm.reloginEmby(src) },
+                        onEdit = { onEdit(src) },
+                        onToggle = { vm.toggleSourceEnabled(src) },
+                        onDelete = { onDelete(src) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KindEmptyHint(kind: SourceKind) {
+    val accent = kindAccent(kind)
+    val orbShape = RoundedCornerShape(15.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .phoneGlass(Radius.Lg, Modifier.appCardSurface(Radius.Lg), dense = true)
+            .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(orbShape)
+                .background(accent.copy(alpha = 0.12f))
+                .border(1.dp, accent.copy(alpha = 0.24f), orbShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(kindIcon(kind), contentDescription = null, tint = accent, modifier = Modifier.size(23.dp))
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "还没有来源",
+            style = MaterialTheme.typography.titleMedium,
+            color = AppColors.TextPrimary,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            kindEmptyDesc(kind),
+            style = MaterialTheme.typography.bodySmall,
+            color = AppColors.TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
 }
 
 @Composable
@@ -311,157 +504,78 @@ private fun SourceCard(
     var menuOpen by remember { mutableStateOf(false) }
     val count = vm.sourceCounts[source.id]
     val lastSync = vm.lastSyncOf(source.id)
-    // 直播源卡片走紧凑排版：三行内容一项不少，只收内边距与行距，
-    // 单屏多放几条直播源；Emby / TVBox 卡片排版保持原样不动
-    val dense = source.kind == SourceKind.LIVE
+    val accent = kindAccent(source.kind)
+    val light = AppColors.lightOn()
+    val tilt = rememberTiltState()
+    val shape = Radius.Lg
+    val status = sourceStatus(source)
+    val enabledAlpha = if (source.enabled) 1f else 0.62f
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = Radius.Lg,
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxWidth()
-            .alpha(if (source.enabled) 1f else 0.55f)
-            .appCardSurface(Radius.Lg)
-    ) {
-        Column(Modifier.padding(horizontal = if (dense) 14.dp else 16.dp, vertical = if (dense) 7.dp else 14.dp)) {
-
-            // ───── 第一行：左侧 [状态点 + 名称]  右侧 ["使用中"徽章 + Switch] ─────
-            // 左侧 weight(1f) 撑满剩余空间；右侧自然宽度锚定最右
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 左侧组：状态圆点 + 名称（整体 fill，名称 ellipsis）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f, fill = true)
-                ) {
-                    // 「纸感高级化」P1：状态点外套 3dp 同色 15% 光环——在线/失效状态
-                    // 一眼可辨且更柔和（纯绘制，触控热区与原 8dp 点一致，不影响交互）
-                    Box(
-                        Modifier.size(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            Modifier
-                                .size(14.dp)
-                                .background(statusColor(source).copy(alpha = 0.25f), CircleShape)
-                        )
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .background(statusColor(source), CircleShape)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        source.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AppColors.TextPrimary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.width(10.dp))
-
-                // 右侧组：徽章（可选）+ Switch —— 位置固定不变
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isActiveHome && source.enabled) {
-                        Box(
-                            Modifier
-                                .background(AppColors.Brand.copy(alpha = 0.16f), Radius.Sm)
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                "使用中",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppColors.BrandSoft,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Switch(
-                        checked = source.enabled,
-                        onCheckedChange = { onToggle() },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = AppColors.Brand,
-                            uncheckedTrackColor = AppColors.SurfaceHi
-                        )
-                    )
-                }
+            .tiltGesture(tilt)
+            .graphicsLayer {
+                rotationX = tilt.rx
+                rotationY = tilt.ry
+                cameraDistance = 16f * density
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                scaleX = 1f + 0.012f * tilt.intensity
+                scaleY = 1f + 0.012f * tilt.intensity
+                alpha = enabledAlpha
             }
-
-            Spacer(Modifier.height(if (dense) 3.dp else 8.dp))
-
-            // ───── 第二行：类型徽章 + 地址 ─────
+            .phoneGlass(shape, Modifier.appCardSurface(shape), dense = true)
+            .clip(shape)
+            .drawBehind { drawAccentDecor(accent, light) }
+            .drawWithContent {
+                drawContent()
+                drawTiltSheen(tilt, accent, light)
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // 三端各一个语义色：Emby 品牌红 · TVBox 青蓝 · LIVE 鲜绿
-                val (kBg, kFg, kLabel) = when (source.kind) {
-                    SourceKind.EMBY -> Triple(
-                        AppColors.Brand.copy(alpha = 0.16f),
-                        AppColors.Brand,
-                        "EMBY"
-                    )
-                    SourceKind.TVBOX -> Triple(
-                        androidx.compose.ui.graphics.Color(0xFF06B6D4).copy(alpha = 0.18f),
-                        androidx.compose.ui.graphics.Color(0xFF22D3EE),
-                        "TVBOX"
-                    )
-                    SourceKind.LIVE -> Triple(
-                        AppColors.Ok.copy(alpha = 0.16f),
-                        AppColors.Ok,
-                        "LIVE"
-                    )
-                }
                 Box(
                     Modifier
-                        .background(kBg, Radius.Sm)
+                        .clip(Radius.Sm)
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(1.dp, accent.copy(alpha = 0.26f), Radius.Sm)
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        kLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = kFg,
-                        fontWeight = FontWeight.Medium
+                        kindShort(source.kind),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    source.location,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(if (dense) 3.dp else 10.dp))
-
-            // ───── 第三行：统计信息 + 同步状态 + 更多菜单 ─────
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    buildStats(source, count, lastSync),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.TextTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
+                Spacer(Modifier.weight(1f))
                 if (busy) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
-                        color = AppColors.Brand
+                        color = accent
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                 }
-
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(status.color))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        status.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (source.enabled) status.color else AppColors.TextTertiary
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
                 Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { menuOpen = true },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             Icons.Filled.MoreVert,
                             contentDescription = "更多操作",
@@ -471,7 +585,11 @@ private fun SourceCard(
                     }
                     DropdownMenu(
                         expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false }
+                        onDismissRequest = { menuOpen = false },
+                        modifier = if (LocalEffect.current == PhoneEffect.CLASSIC) Modifier
+                        else Modifier.phoneGlass(Radius.Md, dense = true),
+                        containerColor = if (LocalEffect.current == PhoneEffect.CLASSIC) AppColors.SurfaceHi
+                        else Color.Transparent
                     ) {
                         DropdownMenuItem(
                             text = { Text("编辑配置", color = AppColors.TextPrimary) },
@@ -506,9 +624,6 @@ private fun SourceCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
-                            // 任何来源正在同步时都禁用：并发两个同步会同时打服务端。
-                            // 禁用时文案也切成"正在同步，请稍候"，让用户一眼看懂为什么点不动 ——
-                            // 之前只是灰掉按钮但文案还是"立即同步"，用户会以为按钮坏了。
                             enabled = !busy && !vm.scanning,
                             onClick = {
                                 menuOpen = false
@@ -529,40 +644,139 @@ private fun SourceCard(
                     }
                 }
             }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                source.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                source.location,
+                style = MaterialTheme.typography.labelSmall,
+                color = AppColors.TextTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Edge.Hairline))
+            Spacer(Modifier.height(8.dp))
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (source.kind == SourceKind.LIVE) {
+                    Text(
+                        "实时频道",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AppColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            (count ?: 0).toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = AppColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "部影片",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AppColors.TextTertiary,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (source.kind == SourceKind.LIVE) "无需同步"
+                    else if (lastSync <= 0L) "未同步"
+                    else "${relativeTime(lastSync)}同步",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppColors.TextTertiary,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val badge = sourceBadge(source, isActiveHome)
+                Box(
+                    Modifier
+                        .clip(Radius.Sm)
+                        .background(badge.bg)
+                        .border(1.dp, badge.edge, Radius.Sm)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        badge.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badge.fg,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Switch(
+                    checked = source.enabled,
+                    onCheckedChange = { onToggle() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = AppColors.Brand,
+                        uncheckedTrackColor = AppColors.SurfaceHi
+                    )
+                )
+            }
         }
     }
 }
 
-/** 三端各自走自己的统计口径：
- *  Emby：128 部影片 · 已登录 · admin · 3分钟前同步
- *  TVBox：未同步 · 5天前（或"type=3 spider"）
- *  LIVE：LIVE 源 · 12 频道 · 无需同步
- *
- *  LIVE 源没有 token/账号概念，也没有媒体条目同步的概念，
- *  不能复用 Emby 那套 —— 原来会显示成「· 已登录 · 」后面空字符串（username 默认 ""），
- *  等于卡片上挂了半个断裂的「已登录」字样。 */
-private fun buildStats(source: SourceEntity, count: Int?, lastSync: Long): String {
-    val parts = mutableListOf<String>()
-    when (source.kind) {
-        SourceKind.LIVE -> {
-            // LIVE 源走专门的文案：不显示数量（itemCount 统计的是 Emby/TVBox 的 MediaEntity，
-            // LIVE 源不写 MediaEntity 表），不显示登录态
-            parts += "LIVE 源"
-            // 不把"无需同步"硬塞进列表尾部 —— 让 TVBox / Emby 真正没同步时才走末位
-            parts += "实时频道"
-        }
-        SourceKind.EMBY -> {
-            if (count != null && count > 0) parts += "$count 部影片"
-            parts += if (source.token.isBlank()) "登录失效" else "已登录 · ${source.username.ifBlank { "—" }}"
-            parts += if (lastSync <= 0L) "未同步" else "${relativeTime(lastSync)}同步"
-        }
-        SourceKind.TVBOX -> {
-            if (count != null && count > 0) parts += "$count 部影片"
-            parts += "type=3 spider"
-            parts += if (lastSync <= 0L) "未同步" else "${relativeTime(lastSync)}同步"
-        }
-    }
-    return parts.joinToString(" · ")
+private data class SourceStatus(val label: String, val color: Color)
+
+private fun sourceStatus(source: SourceEntity): SourceStatus = when {
+    !source.enabled -> SourceStatus("已停用", AppColors.TextTertiary)
+    source.kind == SourceKind.EMBY && source.token.isBlank() -> SourceStatus("登录失效", AppColors.Warn)
+    else -> SourceStatus("已连接", AppColors.Ok)
+}
+
+private data class SourceBadge(
+    val label: String,
+    val fg: Color,
+    val bg: Color,
+    val edge: Color
+)
+
+@Composable
+private fun sourceBadge(source: SourceEntity, isActiveHome: Boolean): SourceBadge = when {
+    !source.enabled -> SourceBadge(
+        "未启用",
+        AppColors.TextTertiary,
+        AppColors.SurfaceHi.copy(alpha = 0.5f),
+        Edge.Hairline
+    )
+    isActiveHome -> SourceBadge(
+        "使用中",
+        AppColors.BrandInk,
+        AppColors.Brand.copy(alpha = 0.16f),
+        AppColors.Brand.copy(alpha = 0.26f)
+    )
+    source.kind == SourceKind.EMBY && source.token.isBlank() -> SourceBadge(
+        "需重新登录",
+        AppColors.Warn,
+        AppColors.Warn.copy(alpha = 0.14f),
+        AppColors.Warn.copy(alpha = 0.26f)
+    )
+    else -> SourceBadge(
+        "已启用",
+        AppColors.TextSecondary,
+        AppColors.SurfaceHi.copy(alpha = 0.5f),
+        Edge.Hairline
+    )
 }
 
 private fun relativeTime(ts: Long): String {
@@ -579,26 +793,46 @@ private fun relativeTime(ts: Long): String {
 }
 
 @Composable
-private fun EmptySourceHint() {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            "还没有添加来源",
-            style = MaterialTheme.typography.titleMedium,
-            color = AppColors.TextPrimary
+private fun kindAccent(kind: SourceKind): Color = when (kind) {
+    SourceKind.EMBY -> AppColors.BrandInk
+    SourceKind.TVBOX -> if (AppColors.lightOn()) Color(0xFF0B7285) else Color(0xFF22D3EE)
+    SourceKind.LIVE -> if (AppColors.lightOn()) Color(0xFF17703A) else AppColors.Ok
+}
+
+private fun kindIcon(kind: SourceKind): ImageVector = when (kind) {
+    SourceKind.EMBY -> Icons.Filled.Movie
+    SourceKind.TVBOX -> Icons.Filled.Tv
+    SourceKind.LIVE -> Icons.Filled.LiveTv
+}
+
+private fun kindShort(kind: SourceKind): String = when (kind) {
+    SourceKind.EMBY -> "EMBY"
+    SourceKind.TVBOX -> "TVBOX"
+    SourceKind.LIVE -> "LIVE"
+}
+
+private fun kindTitle(kind: SourceKind): String = when (kind) {
+    SourceKind.EMBY -> "Emby 媒体服务器"
+    SourceKind.TVBOX -> "TVBox 接口"
+    SourceKind.LIVE -> "直播源"
+}
+
+private fun kindEmptyDesc(kind: SourceKind): String = when (kind) {
+    SourceKind.EMBY -> "填写服务器地址与账号密码，登录后自动同步影库"
+    SourceKind.TVBOX -> "填写 TVBox 接口地址，保存后即可在首页聚合点播"
+    SourceKind.LIVE -> "填写 m3u8 / txt / json 频道列表地址，保存后直播页直接可用"
+}
+
+private fun DrawScope.drawAccentDecor(accent: Color, light: Boolean) {
+    val w = size.width
+    val h = size.height
+    drawRect(
+        brush = Brush.radialGradient(
+            colors = listOf(accent.copy(alpha = if (light) 0.10f else 0.13f), Color.Transparent),
+            center = Offset(w * 0.08f, h * 0.06f),
+            radius = w * 0.66f
         )
-        Text(
-            "· Emby：填服务器地址（如 https://emby.abc.com）与账号密码，登录后自动同步影库\n" +
-                "· TVBox：填写饭太硬、牛小二等TVBox接口\n" +
-                "· 直播源：填 m3u8 / txt / json 频道列表地址，保存后直播页直接可用",
-            style = MaterialTheme.typography.bodyMedium,
-            color = AppColors.TextTertiary
-        )
-    }
+    )
 }
 
 @Composable
@@ -620,7 +854,8 @@ private fun SourceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = AppColors.Surface,
+        modifier = Modifier.phoneGlass(Radius.Lg, dense = true),
+        containerColor = if (LocalEffect.current == PhoneEffect.CLASSIC) AppColors.Surface else Color.Transparent,
         shape = Radius.Lg,
         title = {
             Text(
@@ -633,51 +868,46 @@ private fun SourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
-                // 类型选择器
                 Text(
                     "来源类型",
                     style = MaterialTheme.typography.labelMedium,
                     color = AppColors.TextSecondary
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = kind == SourceKind.TVBOX,
-                        onClick = { kind = SourceKind.TVBOX },
-                        label = { Text("TVBox 接口", fontSize = 13.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
-                            labelColor = AppColors.TextSecondary
-                        )
+                    val glassForm = LocalEffect.current != PhoneEffect.CLASSIC
+                    val typeOptions = listOf(
+                        SourceKind.TVBOX to "TVBox 接口",
+                        SourceKind.EMBY to "Emby",
+                        SourceKind.LIVE to "直播源"
                     )
-                    FilterChip(
-                        selected = kind == SourceKind.EMBY,
-                        onClick = { kind = SourceKind.EMBY },
-                        label = { Text("Emby", fontSize = 13.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
-                            labelColor = AppColors.TextSecondary
+                    typeOptions.forEach { (kindValue, typeLabel) ->
+                        val selected = kind == kindValue
+                        FilterChip(
+                            selected = selected,
+                            onClick = { kind = kindValue },
+                            label = { Text(typeLabel, fontSize = 13.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AppColors.Brand,
+                                selectedLabelColor = AppColors.OnBrand,
+                                containerColor = if (glassForm) glassChipContainer() else AppColors.SurfaceHi,
+                                labelColor = AppColors.TextSecondary
+                            ),
+                            border = if (glassForm) {
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = glassChipBorder(),
+                                    selectedBorderColor = Color.Transparent
+                                )
+                            } else {
+                                FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                            }
                         )
-                    )
-                    FilterChip(
-                        selected = kind == SourceKind.LIVE,
-                        onClick = { kind = SourceKind.LIVE },
-                        label = { Text("直播源", fontSize = 13.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
-                            labelColor = AppColors.TextSecondary
-                        )
-                    )
+                    }
                 }
 
                 Spacer(Modifier.height(2.dp))
 
-                // 名称（两种类型都需要）
                 MobileFormField(
                     label = "来源名称",
                     value = name,
@@ -772,7 +1002,6 @@ private fun SourceDialog(
     )
 }
 
-/** 手机端表单输入字段：OutlinedTextField 包装，统一高度 + 品牌色聚焦 + 可选 hint */
 @Composable
 private fun MobileFormField(
     label: String,

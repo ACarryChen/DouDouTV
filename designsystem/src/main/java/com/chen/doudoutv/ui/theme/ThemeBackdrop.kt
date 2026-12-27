@@ -4,20 +4,57 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import com.chen.doudoutv.ui.components.GradientBake
+
+/**
+ * 手机端独立的「极光背景」氛围开关（默认关闭）。
+ *
+ * 只由手机外壳（PhoneAppearance）提供 true；电视端与其它宿主不提供，默认 false，
+ * 背景与原来完全一致。开关与材质档位（经典/毛玻璃/液态玻璃/亚克力）互不捆绑。
+ */
+val LocalAuroraBackdrop = compositionLocalOf { false }
+
+/**
+ * 极光三团光晕由当前主题主色派生：主色 + 两个色相偏移的辅助色。
+ * 换主题色时三团一起换色，不再出现除品牌团外永远固定青/紫的情况。
+ */
+private fun auroraColors(brand: Color, light: Boolean): Triple<Color, Color, Color> {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(brand.toArgb(), hsv)
+    fun shift(delta: Float): Color {
+        val s = hsv[1].coerceIn(if (light) 0.56f else 0.60f, 0.92f)
+        val v = if (light) hsv[2].coerceIn(0.60f, 0.84f) else hsv[2].coerceIn(0.72f, 0.95f)
+        return Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf((hsv[0] + delta + 360f) % 360f, s, v)
+            )
+        )
+    }
+    return Triple(brand, shift(36f), shift(-42f))
+}
 
 /**
  * 页面根背景：近黑底 + 品牌色光晕（烘进一张 1/4 分辨率图，每帧只采纹理不逐像素求渐变）。
@@ -33,15 +70,38 @@ import com.chen.doudoutv.ui.components.GradientBake
 fun Modifier.themeBackdrop(): Modifier {
     val brand = AppColors.Brand
     val isTv = LocalTvMode.current
+    val light = AppColors.lightOn()
+    val aurora = LocalAuroraBackdrop.current
     // 浅色底吃色重：手机浅色 0.18 几乎看不见（2026-11-24 装机反馈），提到 0.34；暗色保持 0.46。
     // TV 天光按 2026-11-24 反馈提到 0.50（α 档位），TV 暗浅两档同用。
     val glowAlpha = when {
         isTv -> 0.50f
-        AppColors.lightOn() -> 0.34f
+        light -> 0.34f
         else -> 0.46f
     }
     if (glowAlpha == 0f) return this.background(AppColors.Bg)
     val bake = remember { GradientBake() }
+    val (auroraBrand, auroraWarm, auroraCool) = remember(brand, light) {
+        auroraColors(brand, light)
+    }
+    // 极光相位只在开关打开时创建；关闭时不订阅任何动画、零额外重绘。
+    // 两个周期长度互质，三团光晕的叠合轨迹不会周期性重复。
+    val auroraPhase: Pair<State<Float>, State<Float>>? = if (aurora && !isTv) {
+        val transition = rememberInfiniteTransition(label = "aurora")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "auroraA"
+        ) to transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(17000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "auroraB"
+        )
+    } else {
+        null
+    }
     return this
         .background(AppColors.Bg)
         .drawWithCache {
@@ -87,10 +147,68 @@ fun Modifier.themeBackdrop(): Modifier {
                 }
             }
             val dst = IntSize(w.toInt(), h.toInt())
+            val phase = auroraPhase
             onDrawBehind {
                 drawImage(img, dstSize = dst, filterQuality = FilterQuality.Low)
+                // ③ 极光：三团低透明度径向光晕缓慢漂移（只在手机且开关打开时进入）
+                if (phase != null) {
+                    drawAurora(
+                        phase.first.value,
+                        phase.second.value,
+                        auroraBrand,
+                        auroraWarm,
+                        auroraCool,
+                        light
+                    )
+                }
             }
         }
+}
+
+/**
+ * 极光背景：三团径向光晕（主题主色 + 两枚派生色）各自沿不同方向漂移。
+ * 峰值透明度压低（浅色 0.34 / 暗色 0.62），保证文字对比度不被氛围色吃掉。
+ * 2026-12 反馈「流动不太明显」：提高透明度、扩大漂移范围并缩短周期（12s/17s）。
+ */
+private fun DrawScope.drawAurora(
+    phaseA: Float,
+    phaseB: Float,
+    brand: Color,
+    warm: Color,
+    cool: Color,
+    light: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val maxR = maxOf(w, h)
+    val strength = if (light) 0.34f else 0.62f
+
+    fun blob(cx: Float, cy: Float, radius: Float, color: Color, alpha: Float) {
+        val peak = alpha.coerceIn(0f, 1f)
+        val brush = Brush.radialGradient(
+            colorStops = arrayOf(
+                0f to color.copy(alpha = peak),
+                0.45f to color.copy(alpha = peak * 0.45f),
+                1f to color.copy(alpha = 0f)
+            ),
+            center = Offset(cx, cy),
+            radius = radius
+        )
+        drawCircle(brush = brush, radius = radius, center = Offset(cx, cy))
+    }
+
+    blob(
+        w * (0.16f + 0.34f * phaseA), h * (0.08f + 0.16f * phaseB),
+        maxR * 0.68f, brand, strength * 0.78f
+    )
+    blob(
+        w * (0.86f - 0.32f * phaseB), h * (0.26f + 0.24f * phaseA),
+        maxR * 0.62f, warm, strength * 0.70f
+    )
+    blob(
+        w * (0.46f + 0.38f * phaseA), h * (0.56f + 0.22f * phaseB),
+        maxR * 0.74f, cool, strength * 0.62f
+    )
 }
 
 /**

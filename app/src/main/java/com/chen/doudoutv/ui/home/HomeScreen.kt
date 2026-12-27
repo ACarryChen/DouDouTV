@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Source
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -118,6 +119,11 @@ import com.chen.doudoutv.ui.components.continueTitle
 import com.chen.doudoutv.ui.components.episodeLabel
 import com.chen.doudoutv.ui.components.rememberBatchScrapeUiState
 import com.chen.doudoutv.ui.components.CircularGlassIconButton
+import com.chen.doudoutv.ui.components.LocalEffect
+import com.chen.doudoutv.ui.components.PhoneEffect
+import com.chen.doudoutv.ui.components.glassChipBorder
+import com.chen.doudoutv.ui.components.glassChipContainer
+import com.chen.doudoutv.ui.components.phoneGlass
 import com.chen.doudoutv.ui.listState
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.themeBackdrop
@@ -509,7 +515,7 @@ fun HomeScreen(
                 )
             }
 
-            // 来源/线路/刷新三个圆形玻璃按钮，统一 38dp 见方 + 8dp 间距
+            // 来源/线路/刷新三个圆形玻璃按钮：视觉 38dp，外层 48dp 触控热区
             if (sources.isNotEmpty()) {
                 HomeSourceSelector(
                     sources = sources,
@@ -518,7 +524,7 @@ fun HomeScreen(
                     tint = topBarFg
                 )
                 if (showLineButton) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(4.dp))
                     HomeLineSelector(
                         sites = namedSites,
                         selectedKey = vm.homeSiteKey,
@@ -527,7 +533,7 @@ fun HomeScreen(
                         tint = topBarFg
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
             }
 
             // 右侧：刷新按钮（搜索入口已经移到底部导航栏右侧那块玻璃按钮上）
@@ -535,7 +541,7 @@ fun HomeScreen(
             // 扫描中 → 只显示 loading 圈，不挂圆形玻璃（和正常态视觉有区分）
             if (vm.scanning) {
                 Box(
-                    Modifier.size(38.dp),
+                    Modifier.size(48.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -971,7 +977,7 @@ private fun HomeSourceSelector(
                         )
                     },
                     leadingIcon = if (src.id == selectedId) {
-                        { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.Brand) }
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.BrandInk) }
                     } else null,
                     onClick = {
                         expanded = false
@@ -1023,13 +1029,13 @@ private fun HomeLineSelector(
         ) {
             DropdownMenuItem(
                 text = { Text("线路管理", color = AppColors.TextPrimary, style = MaterialTheme.typography.bodyMedium) },
-                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null, tint = AppColors.Brand) },
+                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null, tint = AppColors.BrandInk) },
                 onClick = { expanded = false; onManage() }
             )
             DropdownMenuItem(
                 text = { Text("全部站点", color = AppColors.TextPrimary, style = MaterialTheme.typography.bodyMedium) },
                 leadingIcon = if (selectedKey == null) {
-                    { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.Brand) }
+                    { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.BrandInk) }
                 } else null,
                 onClick = { expanded = false; onSelect(null, null) }
             )
@@ -1040,7 +1046,7 @@ private fun HomeLineSelector(
                             style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     leadingIcon = if (selectedKey == site.key) {
-                        { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.Brand) }
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = AppColors.BrandInk) }
                     } else null,
                     onClick = { expanded = false; onSelect(site.key, site) }
                 )
@@ -1063,13 +1069,16 @@ private fun HomePickerMenu(
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable () -> Unit
 ) {
+    val classic = LocalEffect.current == PhoneEffect.CLASSIC
     DropdownMenu(
         expanded = expanded,
-        onDismissRequest = onDismiss
+        onDismissRequest = onDismiss,
+        modifier = if (classic) Modifier else Modifier.phoneGlass(Radius.Md, dense = true),
+        containerColor = if (classic) AppColors.SurfaceHi else Color.Transparent
     ) {
         Column(
             Modifier
-                .background(AppColors.SurfaceHi, Radius.Md)
+                .then(if (classic) Modifier.background(AppColors.SurfaceHi, Radius.Md) else Modifier)
                 .padding(vertical = 6.dp)
                 .heightIn(max = 240.dp)
                 .verticalScroll(scrollState)
@@ -1098,7 +1107,8 @@ private fun PhoneLineManagerDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = AppColors.Surface,
+        modifier = Modifier.phoneGlass(AlertDialogDefaults.shape, dense = true),
+        containerColor = if (LocalEffect.current == PhoneEffect.CLASSIC) AppColors.Surface else Color.Transparent,
         title = { Text("线路管理 · 共 ${allSites.size} 条，${hidden.size} 已屏蔽", color = AppColors.TextPrimary) },
         text = {
             LazyVerticalGrid(
@@ -1142,7 +1152,7 @@ private fun PhoneLineManagerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("完成", color = AppColors.Brand) }
+            TextButton(onClick = onDismiss) { Text("完成", color = AppColors.BrandInk) }
         }
     )
 }
@@ -1356,6 +1366,7 @@ fun GenreScreen(
         ) {
             // Tab 在 weight(1f) 的 LazyRow 里：数量多时横向滑动查看全部；
             // 筛选按钮固定在 LazyRow 之外的最右侧，不随 Tab 内容滚动
+            val glassTabs = LocalEffect.current != PhoneEffect.CLASSIC
             LazyRow(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 14.dp, end = 4.dp),
@@ -1370,10 +1381,20 @@ fun GenreScreen(
                         label = { Text(tab.label, fontWeight = FontWeight.Medium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AppColors.Brand,
-                            selectedLabelColor = Color.White,
-                            containerColor = AppColors.SurfaceHi,
+                            selectedLabelColor = AppColors.OnBrand,
+                            containerColor = if (glassTabs) glassChipContainer() else AppColors.SurfaceHi,
                             labelColor = AppColors.TextSecondary
-                        )
+                        ),
+                        border = if (glassTabs) {
+                            FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = glassChipBorder(),
+                                selectedBorderColor = Color.Transparent
+                            )
+                        } else {
+                            FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                        }
                     )
                 }
             }
@@ -1782,7 +1803,7 @@ fun SearchScreen(
                 keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
                 trailingIcon = {
                     IconButton(onClick = { submitSearch() }) {
-                        Icon(Icons.Filled.Search, contentDescription = "搜索", tint = AppColors.Brand)
+                        Icon(Icons.Filled.Search, contentDescription = "搜索", tint = AppColors.BrandInk)
                     }
                 }
             )
@@ -2122,14 +2143,16 @@ fun TvBoxCategoryScreen(
             ) {
                 // Tab 在 weight(1f) 的 LazyRow 里：数量多时横向滑动查看全部；
                 // 筛选按钮固定在 LazyRow 之外的最右侧，不随 Tab 内容滚动
+                val glassTabs = LocalEffect.current != PhoneEffect.CLASSIC
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(start = 16.dp, end = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(categories, key = { "phone_cat_chip_${it.typeId}" }) { cat ->
+                        val selected = cat.typeId == currentTypeId
                         FilterChip(
-                            selected = cat.typeId == currentTypeId,
+                            selected = selected,
                             onClick = {
                                 if (cat.typeId != currentTypeId) currentTypeId = cat.typeId
                             },
@@ -2143,10 +2166,20 @@ fun TvBoxCategoryScreen(
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AppColors.Brand,
-                                selectedLabelColor = Color.White,
-                                containerColor = AppColors.SurfaceHi,
+                                selectedLabelColor = AppColors.OnBrand,
+                                containerColor = if (glassTabs) glassChipContainer() else AppColors.SurfaceHi,
                                 labelColor = AppColors.TextSecondary
-                            )
+                            ),
+                            border = if (glassTabs) {
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = glassChipBorder(),
+                                    selectedBorderColor = Color.Transparent
+                                )
+                            } else {
+                                FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                            }
                         )
                     }
                 }

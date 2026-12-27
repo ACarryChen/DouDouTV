@@ -1,6 +1,12 @@
 package com.chen.doudoutv.ui.components
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.*
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
@@ -39,6 +45,166 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.chen.doudoutv.ui.theme.AppColors
+import com.chen.doudoutv.ui.theme.LocalAuroraBackdrop
+import com.chen.doudoutv.ui.theme.Motion
+
+internal enum class PhoneEffect(val label: String, val radius: Dp) {
+    CLASSIC("经典", 10.dp), FROST("毛玻璃", 24.dp), LIQUID("液态玻璃", 2.dp)
+}
+
+internal val LocalEffect = compositionLocalOf { PhoneEffect.CLASSIC }
+internal val LocalPickEffect = compositionLocalOf<(PhoneEffect) -> Unit> { {} }
+
+/** 极光背景（背景氛围）开关：与材质档位相互独立 */
+internal val LocalAuroraOn = compositionLocalOf { false }
+internal val LocalPickAurora = compositionLocalOf<(Boolean) -> Unit> { {} }
+
+@Composable
+internal fun PhoneAppearance(content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("phone_appearance", 0) }
+    var current by remember(prefs) {
+        val saved = prefs.getString("effect", null)
+        mutableStateOf(PhoneEffect.entries.find { it.name == saved } ?: PhoneEffect.CLASSIC)
+    }
+    var aurora by remember(prefs) { mutableStateOf(prefs.getBoolean("aurora", false)) }
+    val pick: (PhoneEffect) -> Unit = { effect ->
+        prefs.edit().putString("effect", effect.name).apply()
+        current = effect
+    }
+    val pickAurora: (Boolean) -> Unit = { on ->
+        prefs.edit().putBoolean("aurora", on).apply()
+        aurora = on
+    }
+    CompositionLocalProvider(
+        LocalEffect provides current,
+        LocalPickEffect provides pick,
+        LocalAuroraOn provides aurora,
+        LocalPickAurora provides pickAurora,
+        LocalAuroraBackdrop provides aurora,
+        content = content
+    )
+}
+
+internal fun Modifier.phoneGlass(shape: Shape, classic: Modifier = Modifier,
+    dark: Boolean = false, dense: Boolean = false): Modifier = composed {
+    val effect = LocalEffect.current
+    if (effect == PhoneEffect.CLASSIC) return@composed classic
+    val liquid = effect == PhoneEffect.LIQUID
+    // dark=true 是压在图片上的浮层（Hero / 海报）：底色保持深色蒙版，不跟暗色界面的抬亮面板走。
+    val onImage = dark
+    val light = AppColors.lightOn()
+    val lightBase = light && !onImage
+    // 三档材质语言刻意拉开：
+    // - 毛玻璃：厚雾面。底色是偏冷的乳白/灰白，高不透明度 + 大半径模糊 + 柔和漫射高光；
+    // - 液态玻璃：清透。底色很透，保留清晰背景 + 干净的白色顶光/底光，不叠彩色折射；
+    // - 经典档不进入这里（直接返回调用方给的实底 modifier）。
+    val base = when {
+        onImage -> if (liquid) Color(0xFF0E0F14) else Color(0xFF2E3038)
+        lightBase -> if (liquid) Color.White else Color(0xFFFDFDF8)
+        else -> if (liquid) Color(0xFF1B1E28) else Color(0xFF3A3C43)
+    }
+    val alpha = when {
+        onImage -> if (dense) (if (liquid) 0.50f else 0.72f) else if (liquid) 0.28f else 0.50f
+        lightBase -> if (dense) (if (liquid) 0.58f else 0.84f) else if (liquid) 0.22f else 0.62f
+        else -> if (dense) (if (liquid) 0.60f else 0.80f) else if (liquid) 0.24f else 0.64f
+    }
+    // 高光分档：液态玻璃给清晰的白色顶光与底部反光，毛玻璃保持柔和漫射。
+    val sheenTop = when {
+        onImage -> if (liquid) 0.42f else 0.16f
+        lightBase -> if (liquid) 0.46f else 0.22f
+        else -> if (liquid) 0.22f else 0.12f
+    }
+    val sheenBottom = when {
+        onImage -> if (liquid) 0.14f else 0.05f
+        lightBase -> if (liquid) 0.18f else 0.08f
+        else -> if (liquid) 0.08f else 0.04f
+    }
+    // 浅色米纸底上白描边几乎不可见：浅色改压黑发丝边；
+    // 液态玻璃用干净的白顶光 + 暗底边勾出玻璃厚度，不加彩色折光。
+    val edge = when {
+        onImage -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.88f),
+            Color.White.copy(0.10f), Color.White.copy(0.22f)))
+            else Brush.verticalGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.08f)))
+        lightBase -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.95f),
+            Color.White.copy(0.18f), Color.Black.copy(0.10f)))
+            else Brush.verticalGradient(listOf(Color.Black.copy(0.10f), Color.Black.copy(0.03f)))
+        else -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.60f),
+            Color.White.copy(0.14f), Color.White.copy(0.22f)))
+            else Brush.verticalGradient(listOf(Color.White.copy(0.24f), Color.White.copy(0.06f)))
+    }
+    val sheen = if (liquid) {
+        // 液态：亮带集中在顶部 18%，中间留大片通透区，底边再回一点反光
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0f to Color.White.copy(sheenTop),
+                0.08f to Color.White.copy(sheenTop * 0.34f),
+                0.18f to Color.Transparent,
+                0.78f to Color.Transparent,
+                1f to Color.White.copy(sheenBottom)
+            )
+        )
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(sheenTop),
+            Color.Transparent, Color.White.copy(sheenBottom)))
+    }
+    var m = Modifier.clip(shape)
+        .background(base.copy(alpha))
+        .background(sheen)
+    m = m.border(if (liquid) 1.2.dp else 1.dp, edge, shape)
+    if (lightBase) {
+        // 浅色玻璃在米纸上缺一点落影会显得「飘」：底边补一条发丝暗线，与 CardMaterial 微影同语言。
+        m = m.drawWithContent {
+            drawContent()
+            val h = 1.dp.toPx()
+            drawRect(
+                Color.Black.copy(alpha = if (liquid) 0.04f else 0.06f),
+                topLeft = Offset(0f, size.height - h),
+                size = Size(size.width, h)
+            )
+        }
+    }
+    m
+}
+
+/**
+ * 非经典档下给 M3 组件（FilterChip 等）自绘 Surface 用的玻璃底色。
+ *
+ * 不能直接把 [phoneGlass] 挂在 FilterChip 的 modifier 上：M3 Surface 会先包一层
+ * 48dp 最小触控区，再画 32dp 的视觉 Surface；外挂绘制修饰符落在触控区外层，
+ * 玻璃底会画成 48dp、比选中态(32dp)高一截（选中即「变矮」的来源）。
+ * 颜色交给 chip 自己的 Surface 画，尺寸就和选中态一致。
+ */
+@Composable
+internal fun glassChipContainer(dark: Boolean = false): Color {
+    val effect = LocalEffect.current
+    if (effect == PhoneEffect.CLASSIC) return Color.Unspecified
+    val liquid = effect == PhoneEffect.LIQUID
+    val light = !dark && AppColors.lightOn()
+    val base = when {
+        dark -> if (liquid) Color(0xFF0E0F14) else Color(0xFF2E3038)
+        light -> if (liquid) Color.White else Color(0xFFFDFDF8)
+        else -> if (liquid) Color(0xFF1B1E28) else Color(0xFF3A3C43)
+    }
+    val alpha = when {
+        dark -> if (liquid) 0.30f else 0.60f
+        light -> if (liquid) 0.30f else 0.74f
+        else -> if (liquid) 0.32f else 0.68f
+    }
+    return base.copy(alpha = alpha)
+}
+
+/** 配合 [glassChipContainer] 的 1dp 描边色 */
+@Composable
+internal fun glassChipBorder(): Color {
+    val liquid = LocalEffect.current == PhoneEffect.LIQUID
+    return if (AppColors.lightOn()) {
+        // 浅色底上白描边看不见，改用压黑发丝边把 chip 轮廓勾出来
+        if (liquid) Color.Black.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
+    } else {
+        if (liquid) Color.White.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.12f)
+    }
+}
 
 /** 玻璃底栏的一格：图标 + 文字 */
 data class GlassTabItem(val label: String, val icon: ImageVector)
@@ -48,8 +214,9 @@ data class GlassTabItem(val label: String, val icon: ImageVector)
 private val BarShape = RoundedCornerShape(17.dp)
 private val CellShape = RoundedCornerShape(13.dp)
 private val FabShape = RoundedCornerShape(17.dp)
-/** 圆形按钮统一口径：38×38dp —— 比设计稿 38px 略小（屏密度换算后），和顶栏 IconButton 40dp 基本对齐 */
+/** 圆形按钮统一口径：视觉 38×38dp，触控热区外扩到 48×48dp */
 private val CircularBtnSize = 38.dp
+private val CircularTouchSize = 48.dp
 private val CircularShape = RoundedCornerShape(percent = 50)
 
 // 滚动内容需避让底栏高度 50dp 与底部留白 24dp。
@@ -113,12 +280,11 @@ fun Modifier.glassBackdropCapture(
 /**
  * 一块玻璃面板：底栏和独立的玻璃按钮共用这一套材质。
  *
- * 材质分层（自下而上）：
+ * 经典档是纯实底面板（不模糊、不半透）；毛玻璃/液态玻璃档材质分层（自下而上）：
  *   ① 栏脚下方的内容，离屏录下来模糊后垫底 —— Android 没有系统级 backdrop blur，
  *     Modifier.blur 模糊的是节点自己，看不见下层，所以只能自己录一份再取；
- *   ② 暗底 20%（压不下去，压暗就变成一块黑玻璃）；
- *   ③ 磨砂白 9% —— 磨砂是往上调的；
- *   ④ 斜向镜面扫光 + 顶边高光描边。
+ *   ② [phoneGlass] 按档位铺底色、高光与描边；
+ *   ③ 内容。
  *
  * 手机端保留真模糊的决策：离屏录制只取页面底部 160dp 一条（≈2MB 纹理），录制在
  * draw 阶段完成（[glassBackdropCapture] 的 drawWithContent / ① 层的 drawBehind），
@@ -149,12 +315,20 @@ private fun GlassSurface(
             .onGloballyPositioned { selfRoot.value = it.positionInRoot() }
             .clip(shape)
     ) {
+        val effect = LocalEffect.current
+        if (effect == PhoneEffect.CLASSIC) {
+            // 经典档 = 纯实底：不抓背景、不模糊、不叠半透蒙版
+            Box(Modifier.fillMaxSize().background(AppColors.Surface))
+            Box(Modifier.fillMaxSize().border(1.dp, AppColors.Hairline, shape))
+            content()
+            return@Box
+        }
         // ① 面板脚下的内容：抓来模糊后垫底。抓不到（或系统不支持模糊）就退回半透明底色
         if (backdrop != null && blurUsable) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .blur(10.dp)
+                    .blur(effect.radius)
                     .drawBehind {
                         val dx = backdrop.originInRoot.x - selfRoot.value.x
                         val dy = backdrop.originInRoot.y + backdrop.stripTop - selfRoot.value.y
@@ -165,22 +339,7 @@ private fun GlassSurface(
             Box(Modifier.fillMaxSize().background(AppColors.GlassBase.copy(alpha = 0.62f)))
         }
 
-        // ② 暗底只留薄薄一层，再叠一层磨砂白把玻璃「提亮」
-        Box(Modifier.fillMaxSize().background(AppColors.GlassShade.copy(alpha = 0.20f)))
-        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.09f)))
-
-        // ③ 斜向扫光 + ④ 顶边高光
-        Box(Modifier.fillMaxSize().glassSweep())
-        Box(
-            Modifier.fillMaxSize().border(
-                1.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f))
-                ),
-                shape
-            )
-        )
-
+        Box(Modifier.fillMaxSize().phoneGlass(shape))
         content()
     }
 }
@@ -202,7 +361,7 @@ fun GlassIconButton(
     iconSize: Dp = 19.dp
 ) {
     val brand = AppColors.Brand
-    val brandSoft = AppColors.BrandSoft
+    val brandInk = AppColors.BrandInk
     GlassSurface(
         shape = FabShape,
         backdrop = backdrop,
@@ -222,7 +381,7 @@ fun GlassIconButton(
                 icon,
                 contentDescription = contentDescription,
                 // 未选中用白（半透），选中用主题色 —— 与底栏完全一致
-                tint = if (selected) brandSoft else AppColors.TextPrimary.copy(alpha = 0.78f),
+                tint = if (selected) brandInk else AppColors.TextPrimary.copy(alpha = 0.78f),
                 modifier = Modifier.size(if (selected) 22.dp else iconSize)
             )
         }
@@ -232,13 +391,12 @@ fun GlassIconButton(
 /**
  * 圆形玻璃图标按钮（顶栏工具栏、分类筛选按钮共用）。
  *
- * 和 [GlassIconButton] 同一套玻璃材质（半透明底 + 斜扫光 + 顶边高光），
- * 但换成正圆形 + 不带真 backdrop blur（顶栏背景不固定，没法像底栏那样预抓）。
- * 尺寸 38×38dp，比原来 Material IconButton 40dp 略小，视觉更紧凑。
+ * 非经典档沿用 [phoneGlass] 对应材质；经典档是纯实底圆按钮，不叠半透和扫光。
+ * 换成正圆形 + 不带真 backdrop blur（顶栏背景不固定，没法像底栏那样预抓）。
+ * 视觉 38×38dp，外层点击热区扩到 48×48dp，视觉尺寸不变。
  *
- * [onImage] 为 true 时用「压图口径」—— 底色只有白 14%（设计稿 circbtn 规格），
- * 压在 Hero 彩色轮播图上不会糊成一块；为 false 时用 GlassSurface 底栏同口径（更实），
- * 贴在纯色米纸底上质感更稳。
+ * [onImage] 为 true 时压在 Hero 彩色轮播图上，经典档用深色实底保证白图标可读；
+ * 非经典档走对应玻璃材质。
  *
  * [iconTint] 外部传入——压图场景（Hero 轮播图）需按背景取前景色（通常白/浅色），
  * 贴底场景默认 TextPrimary@78% 就合适。
@@ -260,39 +418,19 @@ fun CircularGlassIconButton(
     onImage: Boolean = true
 ) {
     val brand = AppColors.Brand
+    val brandInk = AppColors.BrandInk
     val brandSoft = AppColors.BrandSoft
-    val baseBg = if (onImage) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        AppColors.GlassBase.copy(alpha = 0.62f)
-    }
+    val classicBg = if (onImage) Color(0xFF1B1B1D) else AppColors.SurfaceHi
+    val classicEdge = if (onImage) Color.White.copy(alpha = 0.24f) else AppColors.Hairline
     val tint = when {
         !enabled -> AppColors.TextTertiary
-        selected -> brandSoft
+        selected -> if (onImage) brandSoft else brandInk
         iconTint != null -> iconTint
         else -> AppColors.TextPrimary.copy(alpha = 0.78f)
     }
     Box(
         modifier
-            .size(CircularBtnSize)
-            .clip(CircularShape)
-            .background(baseBg)
-            .then(
-                if (!onImage) Modifier.background(AppColors.GlassShade.copy(alpha = 0.20f))
-                else Modifier
-            )
-            .then(
-                if (!onImage) Modifier.background(Color.White.copy(alpha = 0.09f))
-                else Modifier
-            )
-            .glassSweep()
-            .border(
-                1.dp,
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.06f))
-                ),
-                CircularShape
-            )
+            .size(CircularTouchSize)
             .clickable(
                 enabled = enabled,
                 interactionSource = null,
@@ -303,20 +441,30 @@ fun CircularGlassIconButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (selected) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clip(CircularShape)
-                    .background(brand.copy(alpha = 0.14f))
+        Box(
+            Modifier
+                .size(CircularBtnSize)
+                .clip(CircularShape)
+                .phoneGlass(CircularShape, Modifier
+                    .background(classicBg)
+                    .border(1.dp, classicEdge, CircularShape), dark = onImage),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircularShape)
+                        .background(brand.copy(alpha = 0.14f))
+                )
+            }
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
             )
         }
-        Icon(
-            icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
     }
 }
 
@@ -336,7 +484,7 @@ fun GlassTabBar(
     modifier: Modifier = Modifier
 ) {
     val brand = AppColors.Brand
-    val brandSoft = AppColors.BrandSoft
+    val brandInk = AppColors.BrandInk
 
 
     GlassSurface(
@@ -352,61 +500,58 @@ fun GlassTabBar(
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == selectedIndex
+                val lift by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = tween(Motion.BASE, easing = Motion.Ease),
+                    label = "tabLift"
+                )
+                val tint by animateColorAsState(
+                    targetValue = if (selected) brandInk else AppColors.TextPrimary.copy(alpha = 0.78f),
+                    animationSpec = tween(Motion.BASE, easing = Motion.Ease),
+                    label = "tabTint"
+                )
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        // 去掉水波纹（与全局一致）：底衬缩进 6dp 后，整格大的水波纹会在它
+                        // 去掉水波纹（与全局一致）：底衬缩进后，整格大的水波纹会在它
                         // 四周露出一圈半透明矩形闪现；选中底衬移到本格就是反馈，不要水波纹。
                         .clickable(interactionSource = null, indication = null) { onSelect(index) },
                     contentAlignment = Alignment.Center
                 ) {
-                    // 选中底衬：主题色压出来的柔光，不换图标形状。
-                    // 上下让开 6dp —— 原来这层铺满整格高，首/末格就顶到玻璃条 17dp 圆角上
-                    // （底衬才 13dp、左侧还缩进 4dp），两弧对不齐、角上缺一块，看着像没填圆；
-                    // 让开后它是一块完整圆角矩形，整块落在条内，不再和条的圆角打架。
-                    if (selected) {
+                    // 选中态整体轻微上浮并放大，底衬渐显；切换 tab 时带过渡动画
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationY = -2.5.dp.toPx() * lift
+                                val scale = 1f + 0.03f * lift
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .padding(vertical = 6.dp)
+                                .padding(vertical = 5.dp)
+                                .graphicsLayer { alpha = lift }
                                 .clip(CellShape)
                                 .background(brand.copy(alpha = 0.14f))
+                                .border(1.dp, brand.copy(alpha = 0.22f), CellShape)
+                        )
+                        Icon(
+                            item.icon,
+                            contentDescription = item.label,
+                            // 未选中用白（半透），不用主题里的 TextTertiary ——
+                            // 那是给纯色页面上的正文用的，压在玻璃上几乎看不见
+                            tint = tint,
+                            // 选中格放大一点：没有文字做区分，只能靠图标本身
+                            modifier = Modifier.size((19f + 3f * lift).dp)
                         )
                     }
-                    Icon(
-                        item.icon,
-                        contentDescription = item.label,
-                        // 未选中用白（半透），不用主题里的 TextTertiary ——
-                        // 那是给纯色页面上的正文用的，压在玻璃上几乎看不见
-                        tint = if (selected) brandSoft else AppColors.TextPrimary.copy(alpha = 0.78f),
-                        // 选中格放大一点：没有文字做区分，只能靠图标本身
-                        modifier = Modifier.size(if (selected) 22.dp else 19.dp)
-                    )
                 }
             }
         }
     }
-}
-
-/**
- * 斜向镜面扫光：一道从左下往右上的白色渐变带，横过整条玻璃。
- *
- * 只画一条很淡的带（峰值 9% 白），位置固定不动 —— 动起来要每帧重绘，
- * 底栏又是常驻元素，为一点「流光」换常驻重绘不值当。
- */
-private fun Modifier.glassSweep(): Modifier = drawWithCache {
-    val w = size.width
-    val h = size.height
-    val sweep = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to Color.Transparent,
-            0.26f to Color.White.copy(alpha = 0.09f),
-            0.44f to Color.Transparent,
-            1f to Color.Transparent
-        ),
-        start = Offset(0f, h),
-        end = Offset(w * 0.78f, 0f)
-    )
-    onDrawBehind { drawRect(sweep) }
 }

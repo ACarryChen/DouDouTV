@@ -21,20 +21,24 @@ data class ThemePalette(
     fun brandContainerFor(light: Boolean): Color = if (light) brandSoft else brandContainerDark
 }
 
-/** 六套色板，第 0 套是默认态；id 是持久化键，不能随显示名修改。 */
+/**
+ * 六套色板，第 0 套是默认态；id 是持久化键，不能随显示名修改。
+ * brandDark 是暗色主色：比原色提亮并压一点饱和度，保证暗底上不糊成「水色」，
+ * 同时亮度仍在黑字可读区间；暗色弱强调文字由它向白派生（见 AppColors.BrandSoft）。
+ */
 val ThemePalettes: List<ThemePalette> = listOf(
     // graphite 是历史键，显示名虽为 NF红也不能改 id。
-    ThemePalette("graphite", "NF红", Color(0xFFD93D44), Color(0xFFDE7A7F)),
-    ThemePalette("celadon", "青 瓷", Color(0xFF1CA193), Color(0xFF2FD0BF)),
-    ThemePalette("copper", "赤 铜", Color(0xFFBF834D), Color(0xFFCCA582)),
-    ThemePalette("rouge", "胭 脂", Color(0xFFD66F90), Color(0xFFE1A6B9)),
-    ThemePalette("bamboo", "Plex橙", Color(0xFFDF813A), Color(0xFFE2A679)),
+    ThemePalette("graphite", "NF红", Color(0xFFD93D44), Color(0xFFDE7A7F), Color(0xFFE8535A)),
+    ThemePalette("celadon", "青 瓷", Color(0xFF1CA193), Color(0xFF2FD0BF), Color(0xFF2BB5A7)),
+    ThemePalette("copper", "赤 铜", Color(0xFFBF834D), Color(0xFFCCA582), Color(0xFFC88E58)),
+    ThemePalette("rouge", "胭 脂", Color(0xFFD66F90), Color(0xFFE1A6B9), Color(0xFFDE7B99)),
+    ThemePalette("bamboo", "Plex橙", Color(0xFFDF813A), Color(0xFFE2A679), Color(0xFFE68A45)),
     ThemePalette(
         id = "violet",
         label = "紫罗兰",
         brand = Color(0xFF745586),
         brandSoft = Color(0xFFEADDF0),
-        brandDark = Color(0xFFD0B9DD),
+        brandDark = Color(0xFFC4AAD8),
         brandContainerDark = Color(0xFF5B3D6D)
     )
 )

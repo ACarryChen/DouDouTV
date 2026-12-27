@@ -67,8 +67,7 @@ import com.chen.doudoutv.ui.theme.Radius
  * 只有 Tune 图标 + 可选角标（已选筛选维度数），与分类 Tab 文字/图标风格统一。
  *
  * [selectedCount]>0 时右上角挂品牌色角标提示；[expanded] 时图标切品牌色。
- * 整体保持 38×38dp 点击热区（触摸目标 ≥ 48dp 做不到 38dp 圆形按钮，
- * 这里通过 content 居中 + 外层 clickable 兜住；Icon 本体 20dp）。
+ * 视觉仍是 38×38dp 圆形按钮，外层点击热区扩到 48×48dp（Icon 本体 20dp）。
  */
 @Composable
 internal fun PhoneFilterButton(
@@ -77,42 +76,43 @@ internal fun PhoneFilterButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val brandSoft = AppColors.BrandSoft
     val tint = when {
-        expanded -> brandSoft
-        selectedCount > 0 -> brandSoft
+        expanded -> AppColors.BrandInk
+        selectedCount > 0 -> AppColors.BrandInk
         else -> AppColors.TextPrimary.copy(alpha = 0.78f)
     }
     Box(
         modifier = modifier
-            .size(38.dp)
+            .size(48.dp)
             .clickable(interactionSource = null, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            Icons.Filled.FilterAlt,
-            contentDescription = if (expanded) "收起筛选" else "展开筛选",
-            tint = tint,
-            modifier = Modifier.size(width = 20.dp, height = 26.dp)
-        )
-        if (selectedCount > 0) {
-            // 角标：已选维度数，压在按钮右上象限内部
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 2.dp, end = 2.dp)
-                    .size(14.dp)
-                    .clip(Radius.Pill)
-                    .background(AppColors.Brand),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    selectedCount.coerceAtMost(9).toString(),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.OnBrand,
-                    maxLines = 1
-                )
+        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.FilterAlt,
+                contentDescription = if (expanded) "收起筛选" else "展开筛选",
+                tint = tint,
+                modifier = Modifier.size(width = 20.dp, height = 26.dp)
+            )
+            if (selectedCount > 0) {
+                // 角标：已选维度数，压在视觉按钮右上象限内部
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp)
+                        .size(14.dp)
+                        .clip(Radius.Pill)
+                        .background(AppColors.Brand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        selectedCount.coerceAtMost(9).toString(),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.OnBrand,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -143,15 +143,15 @@ internal fun PhoneFilterPanel(
                 .padding(horizontal = 16.dp, vertical = 4.dp)
                 .fillMaxWidth()
                 .clip(Radius.Md)
-                // 半透明面板（2026-11-24 反馈要「透明的」）：45% 面板底，透出页面背景色
-                .background(AppColors.Surface.copy(alpha = 0.45f))
-                .border(1.dp, Edge.Hairline, Radius.Md)
+                // 经典档纯实底；毛玻璃/液态玻璃由 phoneGlass 接管
+                .phoneGlass(Radius.Md, Modifier.background(AppColors.Surface)
+                    .border(1.dp, Edge.Hairline, Radius.Md), dense = true)
                 .padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 44.dp)
                     .clickable { onCollapse() },
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -169,16 +169,23 @@ internal fun PhoneFilterPanel(
                     color = AppColors.TextPrimary
                 )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "重置",
-                    fontSize = 12.sp,
-                    color = AppColors.BrandSoft,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 44.dp)
                         .clip(Radius.Pill)
-                        .border(1.dp, AppColors.Brand.copy(alpha = 0.4f), Radius.Pill)
-                        .clickable { onReset() }
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                        .clickable { onReset() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "重置",
+                        fontSize = 12.sp,
+                        color = AppColors.BrandInk,
+                        modifier = Modifier
+                            .clip(Radius.Pill)
+                            .border(1.dp, AppColors.Brand.copy(alpha = 0.4f), Radius.Pill)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Edge.Hairline))
 
@@ -238,7 +245,7 @@ internal fun PhoneFilterPanel(
                                         fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                         // 未选中 TextSecondary：浅色 #6E6E73 对米纸底 ≈4.6:1，
                                         // 12sp 过 WCAG AA 正文 4.5:1
-                                        color = if (sel) Color.White else AppColors.TextSecondary,
+                                        color = if (sel) AppColors.OnBrand else AppColors.TextSecondary,
                                         maxLines = 1
                                     )
                                 }

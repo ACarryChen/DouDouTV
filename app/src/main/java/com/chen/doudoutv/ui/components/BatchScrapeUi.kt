@@ -284,7 +284,7 @@ fun PhoneBatchScrapeDialog(
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Text("开始刮削", color = AppColors.Brand)
+                Text("开始刮削", color = AppColors.BrandInk)
             }
         },
         dismissButton = {

@@ -58,9 +58,8 @@ object AppColors {
         @Composable get() = LocalPalette.current.brandFor(lightOn())
 
     /**
-     * 品牌渐变顶色与弱强调色：[ButtonMaterial.primaryStops] 的顶端受光档，
-     * 同时充当选中 tab 图标、chip/链接文字这类弱强调前景。
-     * 取值要在「比主色亮一档」与「底色上可读」之间平衡，浅暗两档分开派生。
+     * 品牌渐变顶色与弱强调色：[ButtonMaterial.primaryStops] 的顶端受光档。
+     * 浅色底上的文字/图标不要用它，改用 [BrandInk]；这里留给渐变、装饰与压图场景。
      */
     val BrandSoft: Color
         @Composable get() {
@@ -71,12 +70,21 @@ object AppColors {
                 // 容器色（近白），做浅底文字 / 白字渐变顶色不可读。
                 lerp(palette.brand, Color.White, 0.20f)
             } else {
-                // 暗色底深，弱强调取色板亮档保证对比：violet 有独立 brandSoft(#EADDF0，
-                // 对深底约 11:1)；其余色板 brandDark 默认回落 brandSoft、暗色主色同值，
-                // 顶色会与主色重合导致渐变无受光层次，统一向白提亮 15% 拉开三档。
-                val soft = palette.brandSoft
-                if (soft == palette.brandFor(false)) lerp(soft, Color.White, 0.15f) else soft
+                // 暗色从暗色主色向白提亮 30%：保持色相、饱和度适中，落在抬亮后的
+                // 暗色卡片（#26262A）上约 6~9:1，不再用色板里发灰的浅色字。
+                lerp(palette.brandFor(false), Color.White, 0.30f)
             }
+        }
+
+    /**
+     * 浅色底上的品牌文字/图标：主色压暗 36%，对米纸/表面/抬亮卡均 ≥4.5:1；
+     * 暗色沿用 [BrandSoft] 的提亮档。
+     */
+    val BrandInk: Color
+        @Composable get() {
+            val palette = LocalPalette.current
+            return if (lightOn()) lerp(palette.brand, Color.Black, 0.36f)
+            else lerp(palette.brandFor(false), Color.White, 0.30f)
         }
 
     /** 品牌实底上的文字/图标色。 */
@@ -84,28 +92,30 @@ object AppColors {
         @Composable get() = contentOn(Brand)
 
     /**
-     * 材质四层 L0~L3 与文字三级。暗色为纯中性灰（2026-11-10 去蓝调，明度未动）；
-     * 浅色为暖调米纸：#F5F5F0 底 + 同色系分层表面 + 灰字，hairline 反转为黑 8%。
+     * 材质四层 L0~L3 与文字三级。
+     * 暗色为纯中性抬亮灰阶：Bg #080808 上 Surface #1B1B1D、SurfaceHi #26262A、SurfaceRaise #2E2E33，
+     * 卡片与选项不再落成纯黑；文字三级在抬亮后的最亮表面也 ≥4.5:1。
+     * 浅色为暖调米纸：#F5F5F0 底 + 同色系分层表面 + 灰字（二级/三级字加深过），hairline 反转为黑 6%。
      */
     val Bg: Color get() = if (lightOn()) Color(0xFFF5F5F0) else Color(0xFF080808)
 
-    /** L1 —— 分区容器、分组面板、图片占位；暖调奶白，不刺眼显高级 */
-    val Surface: Color get() = if (lightOn()) Color(0xFFF0F0EA) else Color(0xFF131313)
+    /** L1 —— 分区容器、分组面板、图片占位 */
+    val Surface: Color get() = if (lightOn()) Color(0xFFF0F0EA) else Color(0xFF1B1B1D)
 
-    /** L2 —— 卡片、列表行、输入控件 */
-    val SurfaceHi: Color get() = if (lightOn()) Color(0xFFE9E9E2) else Color(0xFF1F1F1F)
+    /** L2 —— 卡片、列表行、输入控件、选项行 */
+    val SurfaceHi: Color get() = if (lightOn()) Color(0xFFE9E9E2) else Color(0xFF26262A)
 
     /** L3 —— 焦点/抬起态的填充 */
-    val SurfaceRaise: Color get() = if (lightOn()) Color(0xFFDEDED7) else Color(0xFF2C2C2C)
+    val SurfaceRaise: Color get() = if (lightOn()) Color(0xFFDEDED7) else Color(0xFF2E2E33)
 
-    /** 文字三级：白 → 灰（暗色）/ 近黑 → 灰（浅色） */
-    val TextPrimary: Color get() = if (lightOn()) Color(0xFF1C1C1E) else Color(0xFFF4F4F4)
-    val TextSecondary: Color get() = if (lightOn()) Color(0xFF6E6E73) else Color(0xFFA3A3A3)
-    val TextTertiary: Color get() = if (lightOn()) Color(0xFF98989D) else Color(0xFF747474)
+    /** 文字三级：近白 → 浅灰（暗色）/ 近黑 → 灰（浅色） */
+    val TextPrimary: Color get() = if (lightOn()) Color(0xFF1C1C1E) else Color(0xFFF5F5F7)
+    val TextSecondary: Color get() = if (lightOn()) Color(0xFF5A5A60) else Color(0xFFB6B6BE)
+    val TextTertiary: Color get() = if (lightOn()) Color(0xFF6C6C72) else Color(0xFF94949E)
     val Rating = Color(0xFFFFC107)
 
     /** 磨砂玻璃底（底栏抓不到模糊时的兜底色） */
-    val GlassBase: Color get() = if (lightOn()) Color(0xFFF2F2EC) else Color(0xFF161618)
+    val GlassBase: Color get() = if (lightOn()) Color(0xFFF2F2EC) else Color(0xFF1E1F24)
 
     /** 磨砂玻璃的暗色压层：浅色下换成透明白（防止 copy(alpha) 把 RGB 拖向纯黑） */
     val GlassShade: Color get() = if (lightOn()) Color(0x00FFFFFF) else Color(0xFF0B0B0D)
@@ -122,7 +132,7 @@ object AppColors {
     val Ok = Color(0xFF34C759)
 
     /** 已停用这类中性弱状态（原先散落在各处的灰色字面量） */
-    val Disabled: Color get() = if (lightOn()) Color(0xFF98989D) else Color(0xFF747474)
+    val Disabled: Color get() = if (lightOn()) Color(0xFF98989D) else Color(0xFF8A8A92)
 
     /** 细分割线（hairline）：浅反黑 6%，深反白 6%，全局统一避免魔法数字散落 */
     val Hairline: Color get() = if (lightOn()) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.06f)

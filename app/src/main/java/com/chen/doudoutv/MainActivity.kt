@@ -7,10 +7,18 @@ import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chen.doudoutv.core.Prefs
 import com.chen.doudoutv.ui.LibraryViewModel
+import com.chen.doudoutv.ui.components.SplashOverlay
 import com.chen.doudoutv.ui.phone.PhoneApp
 import com.chen.doudoutv.ui.settings.forceTvMode
 import com.chen.doudoutv.ui.theme.AppColors
@@ -30,6 +38,19 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /**
+         * 开屏动画总开关：当前先关闭（代码保留），后续开发验收后再打开。
+         * 重新启用时把 AndroidManifest 里 MainActivity 的 theme 一并切回 Theme.DouDouTv.Splash。
+         */
+        private const val SPLASH_ENABLED = false
+
+        /**
+         * 开屏只在进程内首次冷启动播放：爬虫壳 recreate()、配置重建不再演一遍。
+         * 正常退出（isFinishing）时复位，下次从桌面再进还能看到开屏。
+         */
+        @Volatile
+        private var splashShown = false
+
+        /**
          * 爬虫壳触发原地重建的节流窗口（静态）：
          * recreate() 会产生新的 Activity 实例，实例字段会被重置，所以节流状态必须放静态。
          * 10 秒内超过 3 次说明重建后又被爬虫反复关，此时放行 finish 避免死循环。
@@ -47,8 +68,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private var textFieldBackConsumed = false
+    private var showSplashOnCreate = false
+    private var splashKeyBlock = false
+
+    /** 开屏结束后把窗口栏位还原成主主题的暗色（与 Theme.DouDouTv 同档） */
+    private fun restoreSystemBars() {
+        val bg = getColor(R.color.app_bg)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 开屏 2 秒内屏蔽遥控/返回键，避免后台首页误触或被提前退出
+        if (splashKeyBlock) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_DOWN && TvTextFieldBack.consume()) {
                 textFieldBackConsumed = true
@@ -63,6 +98,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 冷启动用清单里的白底 Splash 主题（首帧不闪黑）；进程内重建换回普通主题，避免闪白
+        showSplashOnCreate = SPLASH_ENABLED && savedInstanceState == null && !splashShown
+        splashKeyBlock = showSplashOnCreate
+        if (showSplashOnCreate) splashShown = true else setTheme(R.style.Theme_DouDouTv)
         super.onCreate(savedInstanceState)
         // 颜色模式：开机先落 Prefs 里存的那档 + 当前系统深浅，避免「跟随系统」档首帧闪暗色；
         // 之后系统切换深浅色由 DouDouTvTheme 里的 SideEffect 随配置同步
@@ -81,11 +120,23 @@ class MainActivity : ComponentActivity() {
                 // 进程级唯一实例：本 Activity 会被系统反复重建（进出播放器各一次），
                 // 用 viewModel() 挂在 Activity 上时每重建换一个，线路绑定与分页缓存全丢，详见 LibraryViewModel.shared
                 val vm = remember { LibraryViewModel.shared(application) }
-
-                if (isTv) {
-                    TvApp(vm = vm)
-                } else {
-                    PhoneApp(vm = vm)
+                // 开屏盖在首页之上：底层照常组合并加载数据，动画 2 秒结束后首页已就位
+                var splashVisible by remember { mutableStateOf(showSplashOnCreate) }
+                Box(Modifier.fillMaxSize()) {
+                    if (isTv) {
+                        TvApp(vm = vm)
+                    } else {
+                        PhoneApp(vm = vm)
+                    }
+                    if (splashVisible) {
+                        SplashOverlay(
+                            onFinished = {
+                                splashKeyBlock = false
+                                splashVisible = false
+                                restoreSystemBars()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -147,6 +198,7 @@ class MainActivity : ComponentActivity() {
      * 只看 finish 日志会误判成「没人销毁过」。
      */
     override fun onDestroy() {
+        if (isFinishing) splashShown = false
         super.onDestroy()
     }
 }

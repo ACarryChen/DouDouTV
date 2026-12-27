@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chen.doudoutv.R
+import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Radius
 
 /**
@@ -217,7 +219,9 @@ fun BadgeChip(
     dolbyIconHeight: Dp = 16.dp,
     dolbyCaptionSize: TextUnit = 9.sp,
     logoHeight: Dp = 16.dp,
-    chipHeight: Dp = 24.dp
+    chipHeight: Dp = 24.dp,
+    // 浅色底：文字/字标由近白翻成色相压暗后的深色，电视端恒暗页保持默认 false
+    light: Boolean = false
 ) {
     when (badge) {
         Badge.Tmdb -> Box(
@@ -229,7 +233,8 @@ fun BadgeChip(
         Badge.DolbyVision -> DolbyVisionBadge(
             iconHeight = dolbyIconHeight,
             captionSize = dolbyCaptionSize,
-            chipHeight = chipHeight
+            chipHeight = chipHeight,
+            light = light
         )
         is Badge.Hdr -> badge.logoRes?.let {
             LogoBadge(
@@ -237,7 +242,8 @@ fun BadgeChip(
                 logoRes = it,
                 tint = badge.tint(),
                 iconHeight = logoHeight,
-                chipHeight = chipHeight
+                chipHeight = chipHeight,
+                light = light
             )
         } ?: TextBadge(
             label = badge.label,
@@ -245,7 +251,8 @@ fun BadgeChip(
             fontSize = fontSize,
             lineHeight = lineHeight,
             letterSpacing = letterSpacing,
-            chipHeight = chipHeight
+            chipHeight = chipHeight,
+            light = light
         )
         is Badge.Audio -> badge.logoRes?.let {
             LogoBadge(
@@ -253,7 +260,8 @@ fun BadgeChip(
                 logoRes = it,
                 tint = badge.tint(),
                 iconHeight = logoHeight,
-                chipHeight = chipHeight
+                chipHeight = chipHeight,
+                light = light
             )
         } ?: TextBadge(
             label = badge.label,
@@ -261,7 +269,8 @@ fun BadgeChip(
             fontSize = fontSize,
             lineHeight = lineHeight,
             letterSpacing = letterSpacing,
-            chipHeight = chipHeight
+            chipHeight = chipHeight,
+            light = light
         )
         else -> TextBadge(
             label = badge.labelText(),
@@ -269,7 +278,8 @@ fun BadgeChip(
             fontSize = fontSize,
             lineHeight = lineHeight,
             letterSpacing = letterSpacing,
-            chipHeight = chipHeight
+            chipHeight = chipHeight,
+            light = light
         )
     }
 }
@@ -288,7 +298,8 @@ private fun LogoBadge(
     logoRes: Int,
     tint: Color,
     iconHeight: Dp,
-    chipHeight: Dp
+    chipHeight: Dp,
+    light: Boolean
 ) {
     Box(
         Modifier
@@ -302,7 +313,7 @@ private fun LogoBadge(
         Icon(
             painter = painterResource(logoRes),
             contentDescription = label,
-            tint = Color.White.copy(alpha = 0.92f),
+            tint = if (light) lerp(tint, Color.Black, 0.55f) else Color.White.copy(alpha = 0.92f),
             modifier = Modifier.height(iconHeight)
         )
     }
@@ -319,7 +330,8 @@ fun FormatBadgesRow(
     hdr: String,
     codec: String,
     audio: String = "",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    light: Boolean = false
 ) {
     val items = buildFormatBadges(
         tmdbEnabled = tmdbEnabled,
@@ -335,7 +347,7 @@ fun FormatBadgesRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
-        items.forEach { BadgeChip(it) }
+        items.forEach { BadgeChip(it, light = light) }
     }
 }
 
@@ -355,7 +367,8 @@ fun TextBadge(
     fontSize: TextUnit = 12.sp,
     lineHeight: TextUnit = 14.sp,
     letterSpacing: TextUnit = 0.6.sp,
-    chipHeight: Dp = 24.dp
+    chipHeight: Dp = 24.dp,
+    light: Boolean = false
 ) {
     Box(
         Modifier
@@ -368,7 +381,7 @@ fun TextBadge(
     ) {
         Text(
             text = label,
-            color = Color.White.copy(alpha = 0.9f),
+            color = if (light) lerp(bg, Color.Black, 0.55f) else Color.White.copy(alpha = 0.9f),
             fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = letterSpacing,
@@ -401,14 +414,20 @@ fun TmdbIconOnly(height: Dp = 22.dp) {
 fun DolbyVisionBadge(
     iconHeight: Dp = 16.dp,
     captionSize: TextUnit = 9.sp,
-    chipHeight: Dp = 24.dp
+    chipHeight: Dp = 24.dp,
+    light: Boolean = false
 ) {
+    val fg = if (light) AppColors.TextPrimary else Color.White
     Box(
         Modifier
             .heightIn(min = chipHeight)
             .clip(Radius.Sm)
-            .background(Color.White.copy(alpha = 0.13f))
-            .border(1.dp, Color.White.copy(alpha = 0.34f), Radius.Sm)
+            .background(if (light) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.13f))
+            .border(
+                1.dp,
+                if (light) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.34f),
+                Radius.Sm
+            )
             .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -416,13 +435,13 @@ fun DolbyVisionBadge(
             Icon(
                 painter = painterResource(R.drawable.ic_dolby),
                 contentDescription = null,
-                tint = Color.White,
+                tint = fg,
                 modifier = Modifier.height(iconHeight)
             )
             Spacer(Modifier.width(2.dp))
             Text(
                 "VISION",
-                color = Color.White.copy(alpha = 0.92f),
+                color = if (light) fg else Color.White.copy(alpha = 0.92f),
                 fontSize = captionSize,
                 fontWeight = FontWeight.Black,
                 letterSpacing = 0.3.sp

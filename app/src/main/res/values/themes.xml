@@ -7,6 +7,15 @@
         <item name="android:navigationBarColor">@color/app_bg</item>
     </style>
 
+    <!-- 冷启动开屏主题：首帧白底 + 浅色系统栏，和 Compose 侧 SplashOverlay 白底接上；
+         进程内重建时 MainActivity 会 setTheme 回 Theme.DouDouTv，不会再闪白。 -->
+    <style name="Theme.DouDouTv.Splash" parent="Theme.DouDouTv">
+        <item name="android:windowBackground">@color/splash_bg</item>
+        <item name="android:statusBarColor">@color/splash_bg</item>
+        <item name="android:navigationBarColor">@color/splash_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
     <style name="Theme.DouDouTv.Fullscreen" parent="Theme.DouDouTv">
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowContentOverlay">@null</item>

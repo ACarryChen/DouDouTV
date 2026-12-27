@@ -96,6 +96,11 @@ internal enum class PhoneTab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun PhoneApp(vm: LibraryViewModel) {
+    com.chen.doudoutv.ui.components.PhoneAppearance { PhoneContent(vm) }
+}
+
+@Composable
+private fun PhoneContent(vm: LibraryViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // 导航栈：初始在 Home；底栏切换会重置栈，详情/搜索/分类会入栈

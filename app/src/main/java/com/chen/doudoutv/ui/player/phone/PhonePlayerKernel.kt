@@ -89,7 +89,6 @@ import com.chen.doudoutv.player.EpisodeQueue
 import com.chen.doudoutv.player.PlayUrlResolver
 import com.chen.doudoutv.player.ProgressWriter
 import com.chen.doudoutv.player.persistPlaybackProgress
-import com.fongmi.android.tv.Constant
 import com.fongmi.android.tv.player.PlayerManager
 import com.fongmi.android.tv.player.engine.PlayerEngine
 import com.fongmi.android.tv.player.media.PlaySpec
@@ -193,6 +192,9 @@ internal fun PhonePlayerActivity.rememberFormat(tracks: Tracks) {
 }
 
 
+/** VOD 起播等待上限：云盘直链/慢 CDN 首次响应常超过 15 秒 */
+private const val FONGMI_VOD_START_TIMEOUT_MS = 45_000L
+
 // ---------- FongMi 内核桥 ----------
 
 /**
@@ -211,7 +213,7 @@ internal fun PhonePlayerActivity.startWithFongmiKernel(item: MediaEntity, url: S
     // 文件名可能藏在分集名（网盘分集 title=文件名）或直链 query（filename=xxx.iso）里
     val looksIso = item.title.contains(".iso", ignoreCase = true) || url.contains(".iso", ignoreCase = true)
     if (looksIso) spec.setFormat(MimeTypes.VIDEO_ISO)
-    m.start(spec, Constant.TIMEOUT_PLAY, if (startPosition > 3_000L) startPosition else 0L)
+    m.start(spec, FONGMI_VOD_START_TIMEOUT_MS, if (startPosition > 3_000L) startPosition else 0L)
     m.setSpeed(speed)
 }
 

@@ -9,9 +9,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.danmaku.DanmakuConfig
 import com.chen.doudoutv.data.format.FormatProbe
 import com.chen.doudoutv.data.model.MediaEntity
-import com.fongmi.android.tv.Constant
 import com.fongmi.android.tv.player.PlayerManager
 import com.fongmi.android.tv.player.media.PlaySpec
+
+/** VOD 起播等待上限：电视盒子上云盘直链/慢 CDN 首次响应更慢 */
+private const val FONGMI_VOD_START_TIMEOUT_MS = 60_000L
 
 @UnstableApi
 /**
@@ -38,7 +40,7 @@ internal fun TvPlayerActivity.startWithTvFongmiKernel(
     // 不标的话会掉进普通 extractor 管线报 UnrecognizedInputFormatException。
     val looksIso = item.title.contains(".iso", ignoreCase = true) || url.contains(".iso", ignoreCase = true)
     if (looksIso) spec.setFormat(MimeTypes.VIDEO_ISO)
-    m.start(spec, Constant.TIMEOUT_PLAY, if (startPosition > 3_000L) startPosition else 0L)
+    m.start(spec, FONGMI_VOD_START_TIMEOUT_MS, if (startPosition > 3_000L) startPosition else 0L)
     m.setSpeed(speed)
 }
 

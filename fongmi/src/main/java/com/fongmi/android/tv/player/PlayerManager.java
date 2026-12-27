@@ -64,6 +64,7 @@ public class PlayerManager implements ParseCallback {
     private boolean danmakuEnabled;
     private boolean initTrack;
     private int retry;
+    private long playTimeout = Constant.TIMEOUT_PLAY;
     public int decode;
 
     public PlayerManager(Callback callback) {
@@ -527,6 +528,7 @@ public class PlayerManager implements ParseCallback {
 
     public void start(PlaySpec spec, long timeout, long startPositionMs) {
         this.spec = spec;
+        if (timeout > 0) playTimeout = timeout;
         setMediaItem(timeout, startPositionMs);
     }
 
@@ -563,7 +565,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void startCurrent(long startPositionMs) {
-        setMediaItem(Constant.TIMEOUT_PLAY, startPositionMs);
+        setMediaItem(playTimeout, startPositionMs);
     }
 
     private void startPreloadIfReady() {

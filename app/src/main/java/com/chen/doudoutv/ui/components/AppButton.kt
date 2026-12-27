@@ -157,6 +157,10 @@ fun AppButton(
         variant == AppButtonVariant.Neutral -> ButtonMaterial.neutralStops()
         else -> ButtonMaterial.dangerStops(AppColors.Danger)
     }
+    // 非经典视觉效果档下，贴页面的 Secondary 按钮同步换成该档玻璃材质（毛玻璃/液态玻璃），
+    // 否则全局按钮材质仍是经典半透底，和周围卡片/底栏的玻璃质感对不上。
+    val adaptiveGlass = variant == AppButtonVariant.Secondary && !onImage && enabled &&
+        LocalEffect.current != PhoneEffect.CLASSIC
     val content = when {
         !enabled -> AppColors.TextTertiary
         variant == AppButtonVariant.Primary -> AppColors.OnBrand
@@ -182,20 +186,27 @@ fun AppButton(
                     )
                 } else Modifier
             )
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    if (pressed && enabled) stops.map { lerp(it, Color.Black, 0.12f) } else stops
-                )
-            )
             .then(
-                when {
-                    !enabled -> Modifier.border(1.dp, Edge.HairlineStrong, shape)
-                    variant == AppButtonVariant.Primary || variant == AppButtonVariant.Danger ->
-                        Modifier.border(1.dp, ButtonMaterial.highlightEdge, shape)
-                    variant == AppButtonVariant.Secondary ->
-                        Modifier.border(1.dp, if (onImage) OnImageGlassEdge else ButtonMaterial.glassEdge, shape)
-                    else -> Modifier.border(1.dp, Edge.HairlineStrong, shape)
+                if (adaptiveGlass) {
+                    Modifier.phoneGlass(shape)
+                } else {
+                    Modifier
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(
+                                if (pressed && enabled) stops.map { lerp(it, Color.Black, 0.12f) } else stops
+                            )
+                        )
+                        .then(
+                            when {
+                                !enabled -> Modifier.border(1.dp, Edge.HairlineStrong, shape)
+                                variant == AppButtonVariant.Primary || variant == AppButtonVariant.Danger ->
+                                    Modifier.border(1.dp, ButtonMaterial.highlightEdge, shape)
+                                variant == AppButtonVariant.Secondary ->
+                                    Modifier.border(1.dp, if (onImage) OnImageGlassEdge else ButtonMaterial.glassEdge, shape)
+                                else -> Modifier.border(1.dp, Edge.HairlineStrong, shape)
+                            }
+                        )
                 }
             )
             .clickable(

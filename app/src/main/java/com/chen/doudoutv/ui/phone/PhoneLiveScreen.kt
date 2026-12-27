@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
+import com.chen.doudoutv.ui.components.phoneGlass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -518,19 +519,30 @@ private fun PhoneLiveFullscreenDialog(
                 ) {
                     Column {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("频道", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(700))
-                            Spacer(Modifier.weight(1f))
                             Text(
-                                "关闭",
-                                color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
-                                modifier = Modifier.clickable(
-                                    indication = null,
-                                    interactionSource = remember { MutableInteractionSource() }
-                                ) { drawerOpen = false }
+                                "频道",
+                                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(700),
+                                modifier = Modifier.padding(vertical = 12.dp)
                             )
+                            Spacer(Modifier.weight(1f))
+                            Box(
+                                Modifier
+                                    .heightIn(min = 44.dp)
+                                    .clickable(
+                                        indication = null,
+                                        interactionSource = remember { MutableInteractionSource() }
+                                    ) { drawerOpen = false }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "关闭",
+                                    color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp
+                                )
+                            }
                         }
                         val tabState = rememberLazyListState()
                         LazyRow(
@@ -543,7 +555,7 @@ private fun PhoneLiveFullscreenDialog(
                                 val selected = idx == browseGroup
                                 Text(
                                     g.name,
-                                    color = if (selected) AppColors.Brand else Color.White.copy(alpha = 0.6f),
+                                    color = if (selected) AppColors.BrandSoft else Color.White.copy(alpha = 0.6f),
                                     fontSize = 12.5.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier
@@ -579,13 +591,13 @@ private fun PhoneLiveFullscreenDialog(
                                     ) {
                                         Text(
                                             ch.number.ifBlank { "—" },
-                                            color = if (isPlaying) AppColors.Brand else Color.White.copy(alpha = 0.45f),
+                                            color = if (isPlaying) AppColors.BrandSoft else Color.White.copy(alpha = 0.45f),
                                             fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                                             modifier = Modifier.width(28.dp)
                                         )
                                         Text(
                                             ch.name,
-                                            color = if (isPlaying) AppColors.Brand else Color.White,
+                                            color = if (isPlaying) AppColors.BrandSoft else Color.White,
                                             fontSize = 13.sp,
                                             fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Normal,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -662,38 +674,44 @@ private fun PhoneLiveContent(
             // 来源名跟随内容自适应宽度（原来固定 96dp，短名留白、长名被砍一半还撑长按钮）
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(AppColors.GlassBase.copy(alpha = 0.85f))
-                    .border(1.dp, AppColors.Hairline, RoundedCornerShape(999.dp))
+                    .heightIn(min = 44.dp)
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
-                    ) { onSourceClick() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) { onSourceClick() },
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .phoneGlass(RoundedCornerShape(999.dp), Modifier.background(AppColors.GlassBase)
+                        .border(1.dp, AppColors.Hairline, RoundedCornerShape(999.dp)), dense = true)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.LiveTv,
-                        contentDescription = null,
-                        tint = AppColors.Brand,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        sourceName.ifBlank { "未配置" },
-                        color = AppColors.TextPrimary,
-                        fontSize = 12.sp, fontWeight = FontWeight(600),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 96.dp)
-                    )
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = AppColors.TextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.LiveTv,
+                            contentDescription = null,
+                            tint = AppColors.BrandInk,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            sourceName.ifBlank { "未配置" },
+                            color = AppColors.TextPrimary,
+                            fontSize = 12.sp, fontWeight = FontWeight(600),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 96.dp)
+                        )
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = AppColors.TextSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -844,7 +862,7 @@ private fun PhoneChannelList(
                 ) {
                     Text(
                         g.name,
-                        color = if (selected) AppColors.Brand else AppColors.TextSecondary,
+                        color = if (selected) AppColors.BrandInk else AppColors.TextSecondary,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                     )
@@ -879,14 +897,14 @@ private fun PhoneChannelList(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 ch.number.ifBlank { "—" },
-                                color = if (playing) AppColors.Brand else AppColors.TextTertiary,
+                                color = if (playing) AppColors.BrandInk else AppColors.TextTertiary,
                                 fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                                 fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.width(28.dp)
                             )
                             Text(
                                 ch.name,
-                                color = if (playing) AppColors.Brand else AppColors.TextPrimary,
+                                color = if (playing) AppColors.BrandInk else AppColors.TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
@@ -1005,7 +1023,11 @@ private fun PhoneLiveSourcePicker(
                 .fillMaxWidth(0.84f)
                 .height(460.dp)
                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                .background(AppColors.SurfaceHi)
+                .phoneGlass(
+                    androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                    Modifier.background(AppColors.SurfaceHi),
+                    dense = true
+                )
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() }
@@ -1041,7 +1063,7 @@ private fun PhoneLiveSourcePicker(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     s.name,
-                                    color = if (selected) AppColors.Brand else AppColors.TextPrimary,
+                                    color = if (selected) AppColors.BrandInk else AppColors.TextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = if (selected) FontWeight(600) else FontWeight.Normal,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -1063,7 +1085,7 @@ private fun PhoneLiveSourcePicker(
                                         .background(AppColors.Brand.copy(alpha = 0.14f))
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
-                                    Text("启用", color = AppColors.Brand, fontSize = 10.5.sp, fontWeight = FontWeight(700))
+                                    Text("启用", color = AppColors.BrandInk, fontSize = 10.5.sp, fontWeight = FontWeight(700))
                                 }
                             }
                         }

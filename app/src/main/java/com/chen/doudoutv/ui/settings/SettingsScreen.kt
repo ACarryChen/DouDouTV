@@ -1,5 +1,11 @@
 package com.chen.doudoutv.ui.settings
 
+import com.chen.doudoutv.ui.components.phoneGlass
+import com.chen.doudoutv.ui.components.LocalEffect
+import com.chen.doudoutv.ui.components.PhoneEffect
+import com.chen.doudoutv.ui.components.LocalPickEffect
+import com.chen.doudoutv.ui.components.LocalAuroraOn
+import com.chen.doudoutv.ui.components.LocalPickAurora
 import com.chen.doudoutv.BuildConfig
 
 import android.content.Context
@@ -19,10 +25,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
@@ -55,6 +64,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +73,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +103,9 @@ import com.chen.doudoutv.ui.components.AppButton
 import com.chen.doudoutv.ui.components.AppButtonVariant
 import com.chen.doudoutv.ui.components.GlassBarClearance
 import com.chen.doudoutv.ui.components.TmdbDisclaimer
+import com.chen.doudoutv.ui.components.drawTiltSheen
+import com.chen.doudoutv.ui.components.rememberTiltState
+import com.chen.doudoutv.ui.components.tiltGesture
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.AppPalette
@@ -160,6 +176,11 @@ fun SettingsScreen(vm: LibraryViewModel) {
     val resumeCount by vm.continueWatching.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
 
+    val effect = LocalEffect.current
+    val pickEffect = LocalPickEffect.current
+    val auroraOn = LocalAuroraOn.current
+    val pickAurora = LocalPickAurora.current
+    var showEffects by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(SettingsPage.ROOT) }
     BackHandler(enabled = page != SettingsPage.ROOT) { page = SettingsPage.ROOT }
 
@@ -213,8 +234,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 resumeCount = resumeCount.size,
                 themeLabel = AppPalette.current.label,
                 tmdbOn = tmdbOn,
-                cacheSummary = "视频 ${PlayerFactory.formatBytes(videoCacheBytes)} · " +
-                    "图片 ${PlayerFactory.formatBytes(imageCacheBytes)}",
                 onOpen = { page = it }
             )
 
@@ -235,6 +254,22 @@ fun SettingsScreen(vm: LibraryViewModel) {
                         value = AppColors.themeMode.modeLabel(),
                         valueAccent = AppColors.themeMode == Prefs.ThemeMode.LIGHT,
                         onClick = { choice = SettingChoice.ThemeMode }
+                    )
+                    NavRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        divider = true,
+                        title = "视觉效果",
+                        value = effect.label,
+                        valueAccent = true,
+                        onClick = { showEffects = true }
+                    )
+                    // 背景氛围独立开关：只换页面底下的极光，不动上方材质档位
+                    ToggleRow(
+                        icon = Icons.Filled.BlurOn,
+                        divider = true,
+                        title = "极光背景",
+                        checked = auroraOn,
+                        onChange = { pickAurora(it) }
                     )
                     NavRow(
                         icon = Icons.Filled.Image,
@@ -261,18 +296,14 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 GroupCard {
                     ToggleRow(
                         icon = Icons.Filled.Smartphone,
-                        neutral = true,
                         title = "强制 TV 模式",
-                        sub = "手机上模拟电视界面布局，重启后生效",
                         checked = forceTv,
                         onChange = { forceTv = it; ctx.setForceTvMode(it) }
                     )
                     ToggleRow(
                         icon = Icons.Filled.SkipNext,
-                        neutral = true,
                         divider = true,
                         title = "自动跳过片头",
-                        sub = "详情页与播放器显示「跳过片头」按钮；关闭则不显示、也不再自动跳过",
                         checked = skipIntro,
                         onChange = { skipIntro = it; Prefs.skipIntroEnabled = it }
                     )
@@ -287,7 +318,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                         onClick = { choice = SettingChoice.PlayerKernel }
                     )
                 }
-                GroupFoot("FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原 Exo 直连。改动在下次进播放器时生效。")
             }
 
             // 播放内核已并入「功能」子页，这里留空
@@ -299,7 +329,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                     ToggleRow(
                         icon = Icons.Filled.AutoAwesome,
                         title = "使用 TMDB 刮削",
-                        sub = "开启后自动补全海报、评分、简介与演职员；关闭则只用本地元数据",
                         checked = tmdbOn,
                         onChange = { tmdbOn = it; Prefs.tmdbEnabled = it; engineTick++ }
                     )
@@ -349,7 +378,7 @@ fun SettingsScreen(vm: LibraryViewModel) {
                                     else -> "当前方案：本地元数据"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (tmdbActive) AppColors.Brand else AppColors.TextSecondary,
+                                color = if (tmdbActive) AppColors.BrandInk else AppColors.TextSecondary,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
@@ -373,7 +402,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                     NavRow(
                         icon = Icons.Filled.Storage,
                         title = "视频缓存容量上限",
-                        sub = "只给看过的网盘内容留一份，看完的自动删，超出上限先清最久没看的",
                         value = videoTier.label,
                         valueAccent = true,
                         onClick = { choice = SettingChoice.VideoTier }
@@ -410,20 +438,24 @@ fun SettingsScreen(vm: LibraryViewModel) {
                         }
                     )
                 }
-                GroupFoot("看过的内容在本机留一份：往回拖进度、重看同一集不再重复下载。")
             }
 
             SettingsPage.ABOUT -> AboutPage()
         }
 
         // ---------- 选项弹层：一次只开一个 ----------
+        if (showEffects) ChoiceSheet(
+            title = "视觉效果", options = PhoneEffect.entries, label = { it.label },
+            preview = { EffectPreview(it) },
+            selected = effect,
+            onPick = pickEffect, onDismiss = { showEffects = false }
+        )
         when (choice) {
             SettingChoice.PosterSize -> ChoiceSheet(
                 title = "缩略图大小",
                 options = Prefs.PosterSize.values().toList(),
                 label = { it.label() },
                 selected = posterSize,
-                subtitle = "影响首页与媒体库的海报尺寸",
                 onPick = { Prefs.posterSize = it; posterSize = it },
                 onDismiss = { choice = null }
             )
@@ -433,7 +465,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = ThemePalettes,
                 label = { it.label },
                 selected = AppPalette.current,
-                subtitle = "只换强调色与背景氛围，文字层级与中性底色保持不变",
                 leading = { palette ->
                     Box(
                         Modifier
@@ -458,7 +489,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = Prefs.VideoCacheTier.values().toList(),
                 label = { it.label },
                 selected = videoTier,
-                subtitle = "只给看过的网盘内容留一份，看完的自动删，超出上限先清最久没看的",
                 onPick = { t ->
                     val previous = Prefs.videoCacheTier
                     if (previous != t) {
@@ -482,7 +512,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = Prefs.ThemeMode.values().toList(),
                 label = { it.modeLabel() },
                 selected = AppColors.themeMode,
-                subtitle = "「跟随系统」随系统深浅色自动切换；手机与电视浏览界面共用此设置，播放器保持暗色",
                 onPick = {
                     Prefs.themeMode = it
                     AppColors.themeMode = it
@@ -498,8 +527,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = listOf(Prefs.KERNEL_FONGMI, Prefs.KERNEL_CLASSIC),
                 label = { playerKernelLabel(it) },
                 selected = playerKernel,
-                subtitle = "改动在下次进播放器时生效",
-                hint = "FongMi 档为实验内核，对齐 FongMi 官方播放栈；经典档为原自研 Exo 直连。",
                 onPick = { Prefs.playerKernel = it; playerKernel = it },
                 onDismiss = { choice = null }
             )
@@ -510,7 +537,6 @@ fun SettingsScreen(vm: LibraryViewModel) {
                 options = AppIcon.entries.toList(),
                 label = { it.label },
                 selected = appIcon,
-                subtitle = "选择桌面图标样式",
                 leading = { icon ->
                     Image(
                         painter = painterResource(icon.previewRes),
@@ -552,7 +578,6 @@ private fun RootPanel(
     resumeCount: Int,
     themeLabel: String,
     tmdbOn: Boolean,
-    cacheSummary: String,
     onOpen: (SettingsPage) -> Unit
 ) {
     Column(
@@ -585,7 +610,6 @@ private fun RootPanel(
             NavRow(
                 icon = Icons.Filled.Palette,
                 title = "界面",
-                sub = "主题色 · 颜色模式 · 缩略图 · 应用图标",
                 value = themeLabel,
                 valueAccent = true,
                 onClick = { onOpen(SettingsPage.INTERFACE) }
@@ -594,14 +618,12 @@ private fun RootPanel(
                 icon = Icons.Filled.Tune,
                 divider = true,
                 title = "功能",
-                sub = "强制 TV 模式 · 自动跳过片头 · 播放内核",
                 onClick = { onOpen(SettingsPage.FEATURE) }
             )
             NavRow(
                 icon = Icons.Filled.AutoAwesome,
                 divider = true,
                 title = "刮削",
-                sub = "TMDB · 令牌 · 缓存",
                 value = if (tmdbOn) "已开启" else "已关闭",
                 valueAccent = tmdbOn,
                 onClick = { onOpen(SettingsPage.SCRAPE) }
@@ -610,15 +632,12 @@ private fun RootPanel(
                 icon = Icons.Filled.Storage,
                 divider = true,
                 title = "缓存",
-                sub = cacheSummary,
                 onClick = { onOpen(SettingsPage.CACHE) }
             )
             NavRow(
                 icon = Icons.Filled.Info,
-                neutral = true,
                 divider = true,
                 title = "关于",
-                sub = "版本 · 功能介绍 · 开源与致谢",
                 value = "v$APP_VERSION_SHORT",
                 onClick = { onOpen(SettingsPage.ABOUT) }
             )
@@ -640,35 +659,71 @@ private val StatHeroSheen = Brush.linearGradient(
 
 @Composable
 private fun StatHero(stats: List<Pair<String, String>>) {
+    val brand = AppColors.Brand
+    val light = AppColors.lightOn()
+    val glass = LocalEffect.current != PhoneEffect.CLASSIC
+    val tilt = rememberTiltState()
     Column(
         Modifier
             .fillMaxWidth()
+            .tiltGesture(tilt)
+            .graphicsLayer {
+                rotationX = tilt.rx
+                rotationY = tilt.ry
+                cameraDistance = 16f * density
+                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                scaleX = 1f + 0.012f * tilt.intensity
+                scaleY = 1f + 0.012f * tilt.intensity
+            }
             .clip(Radius.Md)
-            .background(
-                Brush.verticalGradient(
-                    // 品牌渐变顶部按颜色模式分档：浅色米纸上白系斜光读不出，
-                    // 靠加深品牌顶色让统计卡从页面里浮出来；暗色保持 0.10
-                    listOf(
-                        AppColors.Brand.copy(alpha = if (AppColors.lightOn()) 0.14f else 0.10f),
-                        AppColors.Surface
-                    )
-                )
+            .then(
+                if (glass) {
+                    // 玻璃档：先铺该档玻璃底，再把品牌染色与斜光叠在玻璃之上，
+                    // 避免手机玻璃底色把原本的品牌渐变整块盖平。
+                    Modifier
+                        .phoneGlass(Radius.Md, dense = true)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    brand.copy(alpha = if (light) 0.16f else 0.14f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .background(StatHeroSheen)
+                } else {
+                    Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                // 品牌渐变顶部按颜色模式分档：浅色米纸上白系斜光读不出，
+                                // 靠加深品牌顶色让统计卡从页面里浮出来；暗色保持 0.10
+                                listOf(
+                                    brand.copy(alpha = if (light) 0.14f else 0.10f),
+                                    AppColors.Surface
+                                )
+                            )
+                        )
+                        // 斜光画在品牌渐变之上：从「平色数据卡」变「仪表盘铭牌」（暗色下明显）
+                        .background(StatHeroSheen)
+                        .border(1.dp, Edge.Hairline, Radius.Md)
+                        // 浅色下加底边暗线（同 appCardSurface 微影口径）——白系斜光在米纸上不可见，
+                        // 纸页落影是浅色模式下的主要质感来源；暗色跳过（发丝边已足够）
+                        .drawWithContent {
+                            drawContent()
+                            if (light) {
+                                val h = 1.dp.toPx()
+                                drawRect(
+                                    Color.Black.copy(alpha = 0.10f),
+                                    topLeft = Offset(0f, size.height - h),
+                                    size = Size(size.width, h)
+                                )
+                            }
+                        }
+                }
             )
-            // 斜光画在品牌渐变之上：从「平色数据卡」变「仪表盘铭牌」（暗色下明显）
-            .background(StatHeroSheen)
-            .border(1.dp, Edge.Hairline, Radius.Md)
-            // 浅色下加底边暗线（同 appCardSurface 微影口径）——白系斜光在米纸上不可见，
-            // 纸页落影是浅色模式下的主要质感来源；暗色跳过（发丝边已足够）
             .drawWithContent {
                 drawContent()
-                if (AppColors.lightOn()) {
-                    val h = 1.dp.toPx()
-                    drawRect(
-                        Color.Black.copy(alpha = 0.10f),
-                        topLeft = Offset(0f, size.height - h),
-                        size = Size(size.width, h)
-                    )
-                }
+                drawTiltSheen(tilt, brand, light, 12.dp)
             }
             .padding(vertical = 18.dp, horizontal = 6.dp)
     ) {
@@ -735,27 +790,28 @@ private fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp, horizontal = 4.dp),
+                .padding(vertical = 6.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 Modifier
+                    .heightIn(min = 48.dp)
                     .clip(Radius.Sm)
                     .clickable(onClick = onBack)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "返回设置",
                     modifier = Modifier.size(18.dp),
-                    tint = AppColors.BrandSoft
+                    tint = AppColors.BrandInk
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "设置",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = AppColors.BrandSoft,
+                    color = AppColors.BrandInk,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -783,26 +839,14 @@ private fun GroupHead(text: String) {
     )
 }
 
-/** 卡片底部说明 */
-@Composable
-private fun GroupFoot(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = AppColors.TextTertiary,
-        lineHeight = MaterialTheme.typography.labelSmall.lineHeight,
-        modifier = Modifier.padding(start = 6.dp, top = 8.dp, end = 6.dp)
-    )
-}
-
 @Composable
 private fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .clip(Radius.Md)
-            .background(AppColors.Surface)
-            .border(1.dp, Edge.Hairline, Radius.Md)
+            .phoneGlass(Radius.Md, Modifier.background(AppColors.Surface)
+            .border(1.dp, Edge.Hairline, Radius.Md), dense = true)
     ) {
         content()
     }
@@ -821,21 +865,18 @@ private fun RowDivider() {
 }
 
 @Composable
-private fun Chip(icon: ImageVector, neutral: Boolean) {
+private fun Chip(icon: ImageVector) {
     Box(
         Modifier
             .size(30.dp)
-            .background(
-                if (neutral) AppColors.SurfaceRaise else AppColors.Brand.copy(alpha = 0.16f),
-                Radius.Sm
-            ),
+            .background(AppColors.Brand.copy(alpha = 0.16f), Radius.Sm),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             icon,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
-            tint = if (neutral) AppColors.TextSecondary else AppColors.BrandSoft
+            tint = AppColors.BrandInk
         )
     }
 }
@@ -861,81 +902,59 @@ private fun RowShell(
     }
 }
 
-/** 图标位 + 标题/副文案 + 右侧当前值 + 箭头的导航行 */
+/** 图标位 + 标题 + 右侧当前值 + 箭头的导航行 */
 @Composable
 private fun NavRow(
     icon: ImageVector,
     title: String,
-    sub: String? = null,
     value: String? = null,
     valueAccent: Boolean = false,
-    neutral: Boolean = false,
     divider: Boolean = false,
     onClick: () -> Unit
 ) {
     RowShell(divider, onClick) {
-        Chip(icon, neutral)
+        Chip(icon)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = AppColors.TextPrimary
-            )
-            if (sub != null) {
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-            }
-        }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextPrimary
+        )
         if (value != null) {
             Text(
                 value,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (valueAccent) AppColors.BrandSoft else AppColors.TextTertiary
+                color = if (valueAccent) AppColors.BrandInk else AppColors.TextTertiary
             )
         }
         Icon(
             Icons.Filled.ChevronRight,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
-            tint = Color(0xFF555555)
+            tint = AppColors.TextTertiary
         )
     }
 }
 
-/** 开关行：图标位 + 标题/副文案 + 右侧 iOS 形态开关 */
+/** 开关行：图标位 + 标题 + 右侧 iOS 形态开关 */
 @Composable
 private fun ToggleRow(
     icon: ImageVector,
     title: String,
-    sub: String? = null,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
-    neutral: Boolean = false,
     divider: Boolean = false
 ) {
     RowShell(divider, null) {
-        Chip(icon, neutral)
+        Chip(icon)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = AppColors.TextPrimary
-            )
-            if (sub != null) {
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-            }
-        }
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = AppColors.TextPrimary
+        )
         Switch(
             checked = checked,
             onCheckedChange = onChange,
@@ -987,9 +1006,7 @@ private fun CacheUsageRow(
 /** 刮削缓存行：条数要查库，进这一段时异步填一次；清除动作就地重读 */
 @Composable
 private fun ScrapeCacheRow(vm: LibraryViewModel, scope: kotlinx.coroutines.CoroutineScope) {
-    var cacheCount by remember { mutableStateOf(0) }
     var clearing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { cacheCount = vm.scrapeCacheSize() }
 
     RowShell(divider = false, onClick = null) {
         Column(Modifier.weight(1f)) {
@@ -997,12 +1014,6 @@ private fun ScrapeCacheRow(vm: LibraryViewModel, scope: kotlinx.coroutines.Corou
                 "刮削缓存",
                 style = MaterialTheme.typography.bodyMedium,
                 color = AppColors.TextPrimary
-            )
-            Text(
-                "已记住 $cacheCount 部影片，同名同年不再联网重刮。",
-                style = MaterialTheme.typography.labelSmall,
-                color = AppColors.TextTertiary,
-                modifier = Modifier.padding(top = 3.dp)
             )
         }
         AppButton(
@@ -1012,7 +1023,6 @@ private fun ScrapeCacheRow(vm: LibraryViewModel, scope: kotlinx.coroutines.Corou
                 clearing = true
                 scope.launch {
                     vm.clearScrapeCache()
-                    cacheCount = vm.scrapeCacheSize()
                     clearing = false
                 }
             },
@@ -1076,7 +1086,7 @@ private fun AboutPage() {
                 Text(
                     "v$APP_VERSION_SHORT",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.BrandSoft
+                    color = AppColors.BrandInk
                 )
             }
         }
@@ -1128,7 +1138,7 @@ private fun AboutPage() {
             buildAnnotatedString {
                 // "DouDouTV" 用品牌色 + 半粗，和后面的灰色说明文字形成对比，
                 // 一眼能看出这是可点击的超链接（类似浏览器里"品牌名 · 版权声明"的模式）
-                withStyle(SpanStyle(color = AppColors.BrandSoft, fontWeight = FontWeight.SemiBold)) {
+                withStyle(SpanStyle(color = AppColors.BrandInk, fontWeight = FontWeight.SemiBold)) {
                     append("DouDouTV")
                 }
                 append(" · 我家有只喵子叫豆豆")
@@ -1153,14 +1163,14 @@ private fun AboutBlock(title: String, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .padding(bottom = 12.dp)
             .clip(Radius.Md)
-            .background(AppColors.Surface)
-            .border(1.dp, Edge.Hairline, Radius.Md)
+            .phoneGlass(Radius.Md, Modifier.background(AppColors.Surface)
+            .border(1.dp, Edge.Hairline, Radius.Md), dense = true)
             .padding(14.dp, 16.dp)
     ) {
         Text(
             title,
             style = MaterialTheme.typography.titleSmall,
-            color = AppColors.BrandSoft,
+            color = AppColors.BrandInk,
             fontWeight = FontWeight.SemiBold
         )
         Column(
@@ -1180,6 +1190,12 @@ private fun AboutBlock(title: String, content: @Composable () -> Unit) {
  *
  * 选中即生效但弹层不关（多档设置常连着调），退出走返回键或点弹层外。
  */
+/**
+ * 选项弹层顶部圆角：材质裁剪与 [phoneGlass] 必须共用同一个 shape，
+ * 否则非经典档下玻璃描边/圆角与 Sheet 实际轮廓错位。
+ */
+private val SheetTopShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> ChoiceSheet(
@@ -1187,19 +1203,31 @@ private fun <T> ChoiceSheet(
     options: List<T>,
     label: (T) -> String,
     selected: T,
-    subtitle: String? = null,
-    hint: String? = null,
     leading: (@Composable (T) -> Unit)? = null,
+    preview: (@Composable (T) -> Unit)? = null,
     onPick: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // 玻璃底必须画在内容根节点上，不能作为 ModalBottomSheet 的 modifier：
+    // sheet 的位置由内部 draggableAnchors 布局节点下移，外挂在 modifier 上的背景/描边
+    // 会被留在屏幕顶部（浅色下就是一块白板），内容却滑到底部。
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = AppColors.Surface,
+        containerColor = Color.Transparent,
         contentColor = AppColors.TextPrimary,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        dragHandle = {
+        shape = SheetTopShape,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .phoneGlass(SheetTopShape, Modifier.background(AppColors.Surface, SheetTopShape), dense = true)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp)
+        ) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1209,30 +1237,14 @@ private fun <T> ChoiceSheet(
                 Box(
                     Modifier
                         .size(width = 38.dp, height = 4.dp)
-                        .background(Color.White.copy(alpha = 0.22f), Radius.Pill)
+                        .background(AppColors.TextTertiary.copy(alpha = 0.45f), Radius.Pill)
                 )
             }
-        }
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 28.dp)
-        ) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium,
-                color = AppColors.Brand
+                color = AppColors.BrandInk
             )
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
-                    modifier = Modifier.padding(top = 3.dp)
-                )
-            }
             Spacer(Modifier.height(12.dp))
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -1240,37 +1252,121 @@ private fun <T> ChoiceSheet(
             ) {
                 options.forEach { option ->
                     val isCurrent = option == selected
+                    val glassSheet = LocalEffect.current != PhoneEffect.CLASSIC
+                    val rowBg = when {
+                        isCurrent -> AppColors.Brand.copy(
+                            alpha = if (AppColors.lightOn()) 0.16f else 0.24f
+                        )
+                        // 玻璃弹层里的未选中行不再铺满不透明 SurfaceHi（会在玻璃上压出一块实心砖），
+                        // 改用低透明度内嵌底，保留弹层整体通透。
+                        glassSheet -> if (AppColors.lightOn()) {
+                            Color.White.copy(alpha = 0.50f)
+                        } else {
+                            Color.White.copy(alpha = 0.06f)
+                        }
+                        else -> AppColors.SurfaceHi
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(Radius.Sm)
-                            .background(
-                                if (isCurrent) AppColors.Brand.copy(alpha = 0.16f) else AppColors.SurfaceHi
-                            )
+                            .background(rowBg)
                             .clickable { onPick(option) }
                             .padding(horizontal = 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         leading?.invoke(option)
                         if (leading != null) Spacer(Modifier.width(12.dp))
+                        preview?.invoke(option)
+                        if (preview != null) Spacer(Modifier.width(12.dp))
                         Text(
                             label(option),
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isCurrent) AppColors.BrandSoft else AppColors.TextPrimary
+                            color = if (isCurrent) AppColors.BrandInk else AppColors.TextPrimary
                         )
                         Spacer(Modifier.width(10.dp))
                         RadioDot(isCurrent)
                     }
                 }
             }
-            if (hint != null) {
-                Text(
-                    hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
-                    modifier = Modifier.padding(top = 12.dp)
+        }
+    }
+}
+
+/** 材质预览：用真实 [phoneGlass] + 模糊背景，让三档差异在选择前就能看出来 */
+@Composable
+private fun EffectPreview(effect: PhoneEffect) {
+    val light = AppColors.lightOn()
+    val brand = AppColors.Brand
+    val frame = RoundedCornerShape(10.dp)
+    val card = RoundedCornerShape(7.dp)
+    CompositionLocalProvider(LocalEffect provides effect) {
+        Box(
+            Modifier
+                .size(width = 72.dp, height = 44.dp)
+                .clip(frame)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            if (light) Color(0xFFD9DDE6) else Color(0xFF23252C),
+                            brand.copy(alpha = 0.92f),
+                            if (light) Color(0xFFF8F5EE) else Color(0xFF0D0E12)
+                        )
+                    )
                 )
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (effect == PhoneEffect.FROST) Modifier.blur(9.dp) else Modifier)
+            ) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .align(Alignment.TopEnd)
+                        .background(brand, CircleShape)
+                )
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .align(Alignment.BottomStart)
+                        .background(Color.White.copy(alpha = 0.55f), CircleShape)
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .clip(card)
+                    .phoneGlass(
+                        card,
+                        Modifier
+                            .background(AppColors.Surface, card)
+                            .border(1.dp, Edge.Hairline, card)
+                    ),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .width(24.dp)
+                            .height(3.dp)
+                            .clip(Radius.Pill)
+                            .background(AppColors.TextPrimary.copy(alpha = 0.78f))
+                    )
+                    Box(
+                        Modifier
+                            .width(15.dp)
+                            .height(2.dp)
+                            .clip(Radius.Pill)
+                            .background(AppColors.TextSecondary.copy(alpha = 0.55f))
+                    )
+                }
             }
         }
     }
@@ -1285,7 +1381,7 @@ private fun RadioDot(selected: Boolean) {
             .clip(CircleShape)
             .border(
                 2.dp,
-                if (selected) AppColors.Brand else AppColors.TextTertiary,
+                if (selected) AppColors.BrandInk else AppColors.TextTertiary,
                 CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -1295,7 +1391,7 @@ private fun RadioDot(selected: Boolean) {
                 Modifier
                     .size(9.dp)
                     .clip(CircleShape)
-                    .background(AppColors.Brand)
+                    .background(AppColors.BrandInk)
             )
         }
     }
