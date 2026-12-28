@@ -109,49 +109,14 @@ internal fun Modifier.phoneGlass(shape: Shape, classic: Modifier = Modifier,
         lightBase -> if (dense) (if (liquid) 0.58f else 0.84f) else if (liquid) 0.22f else 0.62f
         else -> if (dense) (if (liquid) 0.60f else 0.80f) else if (liquid) 0.24f else 0.64f
     }
-    // 高光分档：液态玻璃给清晰的白色顶光与底部反光，毛玻璃保持柔和漫射。
-    val sheenTop = when {
-        onImage -> if (liquid) 0.42f else 0.16f
-        lightBase -> if (liquid) 0.46f else 0.22f
-        else -> if (liquid) 0.22f else 0.12f
-    }
-    val sheenBottom = when {
-        onImage -> if (liquid) 0.14f else 0.05f
-        lightBase -> if (liquid) 0.18f else 0.08f
-        else -> if (liquid) 0.08f else 0.04f
-    }
-    // 浅色米纸底上白描边几乎不可见：浅色改压黑发丝边；
-    // 液态玻璃用干净的白顶光 + 暗底边勾出玻璃厚度，不加彩色折光。
-    val edge = when {
-        onImage -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.88f),
-            Color.White.copy(0.10f), Color.White.copy(0.22f)))
-            else Brush.verticalGradient(listOf(Color.White.copy(0.38f), Color.White.copy(0.08f)))
-        lightBase -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.95f),
-            Color.White.copy(0.18f), Color.Black.copy(0.10f)))
-            else Brush.verticalGradient(listOf(Color.Black.copy(0.10f), Color.Black.copy(0.03f)))
-        else -> if (liquid) Brush.verticalGradient(listOf(Color.White.copy(0.60f),
-            Color.White.copy(0.14f), Color.White.copy(0.22f)))
-            else Brush.verticalGradient(listOf(Color.White.copy(0.24f), Color.White.copy(0.06f)))
-    }
-    val sheen = if (liquid) {
-        // 液态：亮带集中在顶部 18%，中间留大片通透区，底边再回一点反光
-        Brush.verticalGradient(
-            colorStops = arrayOf(
-                0f to Color.White.copy(sheenTop),
-                0.08f to Color.White.copy(sheenTop * 0.34f),
-                0.18f to Color.Transparent,
-                0.78f to Color.Transparent,
-                1f to Color.White.copy(sheenBottom)
-            )
-        )
-    } else {
-        Brush.verticalGradient(listOf(Color.White.copy(sheenTop),
-            Color.Transparent, Color.White.copy(sheenBottom)))
-    }
-    var m = Modifier.clip(shape)
-        .background(base.copy(alpha))
-        .background(sheen)
-    m = m.border(if (liquid) 1.2.dp else 1.dp, edge, shape)
+    // 干净玻璃：顶光/底反光、亮边渐变都算「高光折射」，两种模式一律去掉，
+    // 只留一层均匀的极淡发丝边勾出轮廓，浅色用黑、暗色用白。
+    var m = Modifier.clip(shape).background(base.copy(alpha))
+    val cleanEdge = if (lightBase)
+        Brush.verticalGradient(listOf(Color.Black.copy(0.08f), Color.Black.copy(0.08f)))
+    else
+        Brush.verticalGradient(listOf(Color.White.copy(0.08f), Color.White.copy(0.08f)))
+    m = m.border(if (liquid) 1.2.dp else 1.dp, cleanEdge, shape)
     if (lightBase) {
         // 浅色玻璃在米纸上缺一点落影会显得「飘」：底边补一条发丝暗线，与 CardMaterial 微影同语言。
         m = m.drawWithContent {
@@ -307,8 +272,11 @@ private fun GlassSurface(
     // 所以低版本直接退回半透明底色。
     val blurUsable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    // 面板自己在根坐标里的位置：抓取层按这个差值平移，才对得上面板脚下的内容
-    val selfRoot = remember { MutableOffset() }
+    // 面板自己在根坐标里的位置：抓取层按这个差值平移，才对得上面板脚下的内容。
+    // 必须用 snapshot state：底栏从隐藏到显示会走 slideInVertically 动画，位置每帧都在变，
+    // 旧的普通字段不会让 drawBehind 失效，模糊底图会停在动画中途的错位坐标上
+    //（表现就是一半看不到折射、另一半折射的是别处内容）。
+    val selfRoot = remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier
@@ -330,8 +298,9 @@ private fun GlassSurface(
                     .fillMaxSize()
                     .blur(effect.radius)
                     .drawBehind {
-                        val dx = backdrop.originInRoot.x - selfRoot.value.x
-                        val dy = backdrop.originInRoot.y + backdrop.stripTop - selfRoot.value.y
+                        val root = selfRoot.value
+                        val dx = backdrop.originInRoot.x - root.x
+                        val dy = backdrop.originInRoot.y + backdrop.stripTop - root.y
                         translate(dx, dy) { drawLayer(backdrop.layer) }
                     }
             )

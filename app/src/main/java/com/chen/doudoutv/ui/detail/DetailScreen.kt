@@ -818,33 +818,19 @@ fun DetailScreen(
     // 那样海报底部 22% 变成纯色块，标题看着像「海报截到影片名」，而不是浮在海报上。
     // 交界线仍然不会露：bgBrush 在 r~r+0.06 有一段纯 seamColor 缓冲带，
     // 和这条渐变终点（同为 seamColor）重叠，1~2px 的渲染偏差落在纯色区内。
-    val headerScrim = remember(animatedTop, animatedBottom, light) {
+    val headerScrim = remember(animatedTop, animatedBottom) {
         val seamColor = lerp(animatedTop, animatedBottom, 0.08f)
-        if (light) {
-            // 浅色：顶部轻压暗托住状态栏图标；中段起更快收到 seamColor 实色，
-            // 让标题区的深色字落在纯浅底上——否则海报暗部会把字吃掉。
-            Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.22f),
-                0.22f to Color.Transparent,
-                0.34f to seamColor.copy(alpha = 0.08f),
-                0.46f to seamColor.copy(alpha = 0.30f),
-                0.56f to seamColor.copy(alpha = 0.62f),
-                0.64f to seamColor.copy(alpha = 0.90f),
-                0.70f to seamColor,
-                1f to seamColor
-            )
-        } else {
-            Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.42f),
-                0.26f to Color.Transparent,
-                0.38f to seamColor.copy(alpha = 0.06f),
-                0.50f to seamColor.copy(alpha = 0.18f),
-                0.60f to seamColor.copy(alpha = 0.38f),
-                0.72f to seamColor.copy(alpha = 0.60f),
-                0.86f to seamColor.copy(alpha = 0.85f),
-                1f to seamColor
-            )
-        }
+        // 浅色与暗色统一：海报底部渐隐过渡到页面背景色，标题用白字压在过渡层上
+        Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.42f),
+            0.26f to Color.Transparent,
+            0.38f to seamColor.copy(alpha = 0.06f),
+            0.50f to seamColor.copy(alpha = 0.18f),
+            0.60f to seamColor.copy(alpha = 0.38f),
+            0.72f to seamColor.copy(alpha = 0.60f),
+            0.86f to seamColor.copy(alpha = 0.85f),
+            1f to seamColor
+        )
     }
 
     Box(
@@ -1015,6 +1001,7 @@ fun DetailScreen(
                                 } else {
                                     Text(
                                         text = item.title,
+                                        // 浅色模式海报底部过渡到浅色背景，用深色字；暗色模式用白字
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = if (light) AppColors.TextPrimary else Color.White,
                                         fontWeight = FontWeight.Bold,
@@ -1433,7 +1420,7 @@ fun DetailScreen(
                     if (visibleEpisodes.isEmpty()) {
                         item {
                             Text(
-                                "暂无分集，可能是来源接口未返回播放地址",
+                                "暂无分集",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PageTextTertiary,
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
@@ -1854,7 +1841,7 @@ private fun SkipIntroSheet(currentMs: Long, onDismiss: () -> Unit, onPick: (Long
         ) {
             BottomSheetDefaults.DragHandle(Modifier.align(Alignment.CenterHorizontally))
             Text(
-                "跳过片头（全剧生效，只需配置一次）",
+                "跳过片头（全剧生效）",
                 style = MaterialTheme.typography.titleMedium,
                 color = AppColors.TextPrimary
             )
@@ -1965,7 +1952,7 @@ private fun detailMeta(item: MediaEntity, rating: Double = item.rating): String 
     return parts.joinToString("  ·  ")
 }
 
-/** 类型胶囊标签：电影 / 剧集 / 集数，半透明底叠在海报上仍清晰（浅色模式翻成淡黑底 + 深色字） */
+/** 类型胶囊标签：电影 / 剧集 / 集数（浅色模式翻成淡黑底 + 深色字，暗色模式半透明白底 + 白字） */
 @Composable
 private fun TypeChip(label: String) {
     val light = AppColors.lightOn()

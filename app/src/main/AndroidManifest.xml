@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 后台播放：前台服务 + 通知（Android 13+ 通知权限） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
@@ -38,7 +42,7 @@
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.DouDouTv" />
 
         <!--
@@ -94,13 +98,21 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- 手机端播放器（触摸手势、横竖屏自适应） -->
+        <!-- 手机端播放器（触摸手势、横竖屏自适应、画中画） -->
         <activity
             android:name=".ui.player.phone.PhonePlayerActivity"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|layoutDirection"
             android:exported="false"
+            android:launchMode="singleTop"
             android:screenOrientation="fullSensor"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.DouDouTv.Fullscreen" />
+
+        <!-- 后台播放前台服务：退到后台/锁屏时保活并展示通知栏控制 -->
+        <service
+            android:name=".player.PlaybackNotificationService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- 电视端播放器（遥控器交互、固定全屏、无比例切换） -->
         <activity

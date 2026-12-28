@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.chen.doudoutv.ui.theme.AppColors
 import com.chen.doudoutv.ui.theme.Edge
+import com.chen.doudoutv.ui.theme.LocalTvMode
 import com.chen.doudoutv.ui.theme.contentOn
 import com.chen.doudoutv.ui.theme.Motion
 import com.chen.doudoutv.ui.theme.Radius
@@ -117,6 +118,45 @@ private val OnImageGlassEdge: Brush = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.15f))
 )
 
+/**
+ * 手机端主按钮材质：深色品牌玻璃。
+ *
+ * 实底在极光/玻璃界面里显得死板，全透玻璃又发浅没存在感。
+ * 折中方案：品牌渐变压深、保持 92% 左右不透明，颜色饱满；去掉白色顶光和斜向光带，
+ * 只用同色系极淡描边 + 柔和品牌投影收边，既有玻璃质感又不像塑料色块。
+ */
+private fun Modifier.brandGlass(
+    shape: Shape,
+    brand: Color,
+    brandSoft: Color,
+    effect: PhoneEffect,
+    pressed: Boolean
+): Modifier {
+    val alpha = when (effect) {
+        PhoneEffect.LIQUID -> 0.89f
+        PhoneEffect.FROST -> 0.91f
+        PhoneEffect.CLASSIC -> 0.94f
+    }
+    val darken = if (pressed) 0.10f else 0f
+    fun tint(color: Color) = lerp(color, Color.Black, darken).copy(alpha = alpha)
+    // 顶端不再直接用偏白的 brandSoft，避免整颗按钮发灰发浅；压深到底部让色块有重量
+    val base = listOf(
+        tint(lerp(brandSoft, brand, 0.35f)),
+        tint(brand),
+        tint(lerp(brand, Color.Black, 0.26f))
+    )
+    val edge = Brush.verticalGradient(
+        listOf(
+            lerp(brand, Color.White, 0.18f).copy(alpha = 0.32f),
+            lerp(brand, Color.Black, 0.20f).copy(alpha = 0.16f)
+        )
+    )
+    return this
+        .clip(shape)
+        .background(Brush.verticalGradient(base))
+        .border(1.dp, edge, shape)
+}
+
 @Composable
 fun AppButton(
     text: String,
@@ -161,6 +201,8 @@ fun AppButton(
     // 否则全局按钮材质仍是经典半透底，和周围卡片/底栏的玻璃质感对不上。
     val adaptiveGlass = variant == AppButtonVariant.Secondary && !onImage && enabled &&
         LocalEffect.current != PhoneEffect.CLASSIC
+    // 手机端主按钮走深色品牌玻璃（电视端保留实底渐变，遥控器焦点下需要更硬朗的色块）
+    val phoneBrandGlass = !LocalTvMode.current && enabled && variant == AppButtonVariant.Primary
     val content = when {
         !enabled -> AppColors.TextTertiary
         variant == AppButtonVariant.Primary -> AppColors.OnBrand
@@ -178,19 +220,21 @@ fun AppButton(
             .then(
                 if (enabled && variant == AppButtonVariant.Primary) {
                     Modifier.shadow(
-                        ButtonMaterial.PrimaryGlow,
+                        if (phoneBrandGlass) 6.dp else ButtonMaterial.PrimaryGlow,
                         shape,
                         clip = false,
-                        ambientColor = brand.copy(alpha = 0.35f),
-                        spotColor = brand.copy(alpha = 0.45f)
+                        ambientColor = brand.copy(alpha = if (phoneBrandGlass) 0.26f else 0.35f),
+                        spotColor = brand.copy(alpha = if (phoneBrandGlass) 0.32f else 0.45f)
                     )
                 } else Modifier
             )
             .then(
-                if (adaptiveGlass) {
-                    Modifier.phoneGlass(shape)
-                } else {
-                    Modifier
+                when {
+                    phoneBrandGlass -> Modifier.brandGlass(
+                        shape, brand, brandSoft, LocalEffect.current, pressed
+                    )
+                    adaptiveGlass -> Modifier.phoneGlass(shape)
+                    else -> Modifier
                         .clip(shape)
                         .background(
                             Brush.verticalGradient(

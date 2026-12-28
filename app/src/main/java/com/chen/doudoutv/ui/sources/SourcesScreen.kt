@@ -234,7 +234,7 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
 private fun SourcesRoot(onOpen: (SourceKind) -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp + GlassBarClearance),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp + GlassBarClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item(key = "root-head") {
@@ -243,22 +243,12 @@ private fun SourcesRoot(onOpen: (SourceKind) -> Unit) {
                 style = MaterialTheme.typography.displaySmall,
                 color = AppColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 4.dp)
+                modifier = Modifier.padding(bottom = 14.dp)
             )
         }
 
         items(SourceKind.entries, key = { "entry-${it.name}" }) { kind ->
             KindEntryCard(kind = kind, onClick = { onOpen(kind) })
-        }
-
-        item(key = "root-note") {
-            Text(
-                "轻触入口进入来源列表",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
-                color = AppColors.TextTertiary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-            )
         }
     }
 }
@@ -372,7 +362,7 @@ private fun KindSourcesPage(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 6.dp)
+                .padding(top = 12.dp, bottom = 14.dp)
                 .heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -425,8 +415,8 @@ private fun KindSourcesPage(
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp + GlassBarClearance),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp + GlassBarClearance),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (sources.isEmpty()) {
                 item(key = "kind-empty-${kind.name}") {
@@ -818,9 +808,9 @@ private fun kindTitle(kind: SourceKind): String = when (kind) {
 }
 
 private fun kindEmptyDesc(kind: SourceKind): String = when (kind) {
-    SourceKind.EMBY -> "填写服务器地址与账号密码，登录后自动同步影库"
-    SourceKind.TVBOX -> "填写 TVBox 接口地址，保存后即可在首页聚合点播"
-    SourceKind.LIVE -> "填写 m3u8 / txt / json 频道列表地址，保存后直播页直接可用"
+    SourceKind.EMBY -> "服务器地址 · 账号密码"
+    SourceKind.TVBOX -> "TVBox 接口地址"
+    SourceKind.LIVE -> "m3u8 / txt / json 频道列表"
 }
 
 private fun DrawScope.drawAccentDecor(accent: Color, light: Boolean) {

@@ -65,7 +65,23 @@
             android:textColor="@android:color/white"
             android:textSize="16sp" />
 
-        <!-- 投屏：右上角，随控制条（时间轴）一起显隐 -->
+        <!-- 后台播放 / 画中画 / 投屏：右上角，随控制条（时间轴）一起显隐 -->
+        <ImageView
+            android:id="@+id/doudou_bg_play"
+            style="@style/PlayerIcon"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="0dp"
+            android:contentDescription="后台播放"
+            android:src="@drawable/doudou_ic_bg_play" />
+
+        <ImageView
+            android:id="@+id/doudou_pip"
+            style="@style/PlayerIcon"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="0dp"
+            android:contentDescription="画中画"
+            android:src="@drawable/doudou_ic_pip" />
+
         <ImageView
             android:id="@+id/doudou_cast"
             style="@style/PlayerIcon"

@@ -915,7 +915,7 @@ private fun EmptyState(vm: LibraryViewModel) {
             color = AppColors.TextPrimary
         )
         Text(
-            "到「来源」页添加一个 Emby 服务器或 TVBox 接口，\n回来后点右上角同步按钮",
+            "先到「来源」页添加 Emby 或 TVBox",
             style = MaterialTheme.typography.bodyMedium,
             color = AppColors.TextTertiary
         )
@@ -1882,7 +1882,7 @@ fun SearchScreen(
 
         when {
             state.submittedKeyword.isEmpty() && state.query.isBlank() ->
-                HintText("输入关键字或拼音首字母（如 tthr = 偷天换日），然后回车或点搜索")
+                HintText("输入片名或拼音首字母")
 
             state.searching && state.results.isEmpty() -> Box(
                 Modifier.fillMaxWidth().padding(40.dp),

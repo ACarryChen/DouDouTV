@@ -364,7 +364,7 @@ fun SettingsScreen(vm: LibraryViewModel) {
                                 )
                             )
                             Text(
-                                "TMDB 账号 → Settings → API → Read Access Token，整串复制。",
+                                "Settings → API → Read Access Token",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AppColors.TextTertiary,
                                 modifier = Modifier.padding(top = 6.dp)
@@ -1092,12 +1092,6 @@ private fun AboutPage() {
         }
 
         Spacer(Modifier.height(22.dp))
-
-        AboutBlock("功能介绍") {
-            Text("海报墙与沉浸式首页，继续观看断点续播、单集播完自动连播。")
-            Text("Emby 直连原码流、TVBox 多线路聚合，网盘直链播放与本机磁盘缓存。")
-            Text("可选 TMDB 刮削补全海报与简介；支持扫码在手机上维护数据源。")
-        }
 
         AboutBlock("开源与致谢") {
             Text(

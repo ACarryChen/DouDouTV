@@ -122,9 +122,12 @@ import kotlin.math.abs
 
 internal val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
+/** 横向滑动拖动进度：滑过整屏对应的时长倍数（越小越不灵敏） */
+private const val SEEK_SPAN_RATIO = 0.4f
+
 /**
  * 手势分发：
- *   · 横向滑动 → 快进/快退（滑过整屏 ≈ 1.5 倍时长）
+ *   · 横向滑动 → 快进/快退（滑过整屏 ≈ 0.4 倍时长）
  *   · 左边缘上下滑 → 音量
  *   · 右边缘上下滑 → 亮度
  *   · 双击 → 播放/暂停（不弹出控制条）
@@ -224,7 +227,8 @@ internal fun PhonePlayerActivity.setupTouchSeek(view: PlayerView) {
                     G_SEEK -> {
                         val duration = p.duration
                         if (duration <= 0) return@setOnTouchListener false
-                        val span = duration * 1.5f * (dx / v.width.coerceAtLeast(1))
+                        // 滑过整屏只挪 0.4 倍时长：原来 1.5 倍时随手一滑就跳过一大段
+                        val span = duration * SEEK_SPAN_RATIO * (dx / v.width.coerceAtLeast(1))
                         targetPos = (startPos + span.toLong()).coerceIn(0L, duration)
                         showSeekPreview("${fmtTime(targetPos)} / ${fmtTime(duration)}")
                         true

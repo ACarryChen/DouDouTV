@@ -177,6 +177,7 @@ class PhonePlayerActivity : ComponentActivity() {
                 override fun onCurrentChanged(item: MediaEntity, episodeSwitch: Boolean) {
                     titleState = displayTitle(item)
                     titleView?.text = titleState
+                    refreshPlaybackNotification()
                     if (episodeSwitch) {
                         updateEpisodeButtons()
                         bufferHint = null
@@ -347,6 +348,14 @@ class PhonePlayerActivity : ComponentActivity() {
     /** 功能栏「设片头」按钮（剧集 + 全局开关开启才显示） */
     internal var introView: TextView? = null
 
+    /** 右上角后台播放 / 画中画按钮及后台播放开关 */
+    internal var bgPlayView: ImageView? = null
+    internal var pipView: ImageView? = null
+    internal var backgroundPlayEnabled by mutableStateOf(false)
+
+    /** 退出画中画后的「是不是被关掉了」复查任务 */
+    internal var pipDismissJob: Job? = null
+
     /** 投屏：右上角随控制条显隐的按钮与设备选择/连接状态 */
     internal var castView: ImageView? = null
     internal var castDevice by mutableStateOf<DlnaDevice?>(null)
@@ -399,6 +408,7 @@ class PhonePlayerActivity : ComponentActivity() {
             return
         }
 
+        installPlaybackNotificationBridge()
         setContent { PhonePlayerContent() }
 
         lifecycleScope.launch {
@@ -440,6 +450,8 @@ class PhonePlayerActivity : ComponentActivity() {
         playPauseView = view.findViewById(R.id.doudou_play_pause)
         introView = view.findViewById(R.id.doudou_intro_skip)
         lockView = view.findViewById(R.id.doudou_lock)
+        bgPlayView = view.findViewById(R.id.doudou_bg_play)
+        pipView = view.findViewById(R.id.doudou_pip)
         castView = view.findViewById(R.id.doudou_cast)
 
         titleView?.text = titleState
@@ -465,8 +477,12 @@ class PhonePlayerActivity : ComponentActivity() {
         }
         introView?.setOnClickListener { onSkipClick() }
         lockView?.setOnClickListener { applyScreenLock(!screenLocked) }
+        bgPlayView?.setOnClickListener { onBackgroundPlayClick() }
+        pipView?.setOnClickListener { onPipClick() }
         castView?.setOnClickListener { onCastClick() }
         updateCastButton()
+        updateBackgroundPlayButton()
+        updatePipButton()
         view.controllerAutoShow = false
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
             if (screenLocked && visibility == View.VISIBLE) {
@@ -560,6 +576,8 @@ class PhonePlayerActivity : ComponentActivity() {
         playPauseView?.setImageResource(
             if (p.isPlaying) R.drawable.doudou_ic_pause else R.drawable.doudou_ic_play
         )
+        refreshPipActions()
+        refreshPlaybackNotification()
     }
 
     /** 更新硬解/软解标签（FongMi 内核用） */
@@ -598,6 +616,9 @@ class PhonePlayerActivity : ComponentActivity() {
                 PlayerFactory.release(player)
                 player = null
                 val p = PlayerFactory.createPhonePlayer(this@PhonePlayerActivity, headers)
+                // 申请音频焦点并响应耳机拔出：后台播放时被其他应用抢占应自动暂停
+                p.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+                p.setHandleAudioBecomingNoisy(true)
                 player = p
                 playerView?.player = p
                 playerView?.controllerAutoShow = false
@@ -734,6 +755,7 @@ class PhonePlayerActivity : ComponentActivity() {
         super.onResume()
         // 从后台回来续上会话：onPause 已把旧会话停掉；首次进入时 current 还没就位则静默跳过
         playback.resumeSession()
+        onPlayerForeground()
     }
 
     override fun onPause() {
@@ -743,8 +765,20 @@ class PhonePlayerActivity : ComponentActivity() {
         playback.onStop()
     }
 
+    override fun onStop() {
+        super.onStop()
+        onPlayerBackgrounded()
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        onPipModeChanged(isInPictureInPictureMode)
+    }
+
     override fun onDestroy() {
         finishLongPress()
+        cleanupBackgroundPlayback()
         playback.saveProgress(force = true)
         castScanJob?.cancel()
         castConnectJob?.cancel()

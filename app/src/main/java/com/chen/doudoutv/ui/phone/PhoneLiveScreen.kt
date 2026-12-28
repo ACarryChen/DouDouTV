@@ -955,7 +955,7 @@ private fun PhoneEmpty(onGoSources: () -> Unit) {
         Text("还没有直播源", color = AppColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight(600))
         Spacer(Modifier.height(6.dp))
         Text(
-            "直播链路已并入「来源」页统一管理，前往来源页选择「直播源」类型即可录入",
+            "直播源在「来源」页录入",
             color = AppColors.TextSecondary, fontSize = 13.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )

@@ -167,8 +167,7 @@ fun Modifier.themeBackdrop(): Modifier {
 
 /**
  * 极光背景：三团径向光晕（主题主色 + 两枚派生色）各自沿不同方向漂移。
- * 峰值透明度压低（浅色 0.34 / 暗色 0.62），保证文字对比度不被氛围色吃掉。
- * 2026-12 反馈「流动不太明显」：提高透明度、扩大漂移范围并缩短周期（12s/17s）。
+ * 峰值透明度压低（浅色 0.26 / 暗色 0.46），只做氛围，不与内容抢焦点。
  */
 private fun DrawScope.drawAurora(
     phaseA: Float,
@@ -181,7 +180,7 @@ private fun DrawScope.drawAurora(
     val w = size.width
     val h = size.height
     val maxR = maxOf(w, h)
-    val strength = if (light) 0.34f else 0.62f
+    val strength = if (light) 0.26f else 0.46f
 
     fun blob(cx: Float, cy: Float, radius: Float, color: Color, alpha: Float) {
         val peak = alpha.coerceIn(0f, 1f)

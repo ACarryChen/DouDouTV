@@ -162,8 +162,8 @@ class MainActivity : ComponentActivity() {
      * 这里把它拦下来，改用 recreate() 原地重建 MainActivity：
      *   · 任务栈不变，不会闪回桌面；
      *   · 对爬虫壳来说等价于「宿主重启了一次」，它的二维码/配置界面会在重建后弹出。
-     * 注意不能用 startActivity 重启自己：本 Activity 是 singleTask，
-     * 那样只会给旧实例发 onNewIntent，任务栈清空后照样闪桌面。
+     * 注意不能用 startActivity 重启自己：本 Activity 是 singleTop，
+     * 那样只会在任务栈顶再叠一个实例，任务栈清空后照样闪桌面。
      */
     override fun finish() {
         val stack = Log.getStackTraceString(Throwable())
