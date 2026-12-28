@@ -125,7 +125,7 @@ private val OnImageGlassEdge: Brush = Brush.verticalGradient(
  * 折中方案：品牌渐变压深、保持 92% 左右不透明，颜色饱满；去掉白色顶光和斜向光带，
  * 只用同色系极淡描边 + 柔和品牌投影收边，既有玻璃质感又不像塑料色块。
  */
-private fun Modifier.brandGlass(
+internal fun Modifier.brandGlass(
     shape: Shape,
     brand: Color,
     brandSoft: Color,

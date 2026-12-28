@@ -177,6 +177,7 @@ fun SourcesScreen(vm: LibraryViewModel, isTv: Boolean = false) {
         SourceDialog(
             initial = null,
             initialKind = addKind,
+            lockKind = true,
             onDismiss = { showAdd = false },
             onConfirm = { name, kind, location, user, pass ->
                 vm.addSource(name, kind, location, user, pass)
@@ -829,10 +830,13 @@ private fun DrawScope.drawAccentDecor(accent: Color, light: Boolean) {
 private fun SourceDialog(
     initial: SourceEntity?,
     initialKind: SourceKind = SourceKind.TVBOX,
+    /** 添加入口来自某个来源二级页：类型已由页面确定，不再展示类型选择，只展示当前来源的输入项 */
+    lockKind: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String, SourceKind, String, String, String) -> Unit
 ) {
-    var kind by remember { mutableStateOf(initial?.kind ?: initialKind) }
+    var selectedKind by remember { mutableStateOf(initial?.kind ?: initialKind) }
+    val kind = if (lockKind) initialKind else selectedKind
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var location by remember { mutableStateOf(initial?.location ?: "") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
@@ -858,45 +862,47 @@ private fun SourceDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
-                Text(
-                    "来源类型",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.TextSecondary
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val glassForm = LocalEffect.current != PhoneEffect.CLASSIC
-                    val typeOptions = listOf(
-                        SourceKind.TVBOX to "TVBox 接口",
-                        SourceKind.EMBY to "Emby",
-                        SourceKind.LIVE to "直播源"
+                if (!lockKind) {
+                    Text(
+                        "来源类型",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AppColors.TextSecondary
                     )
-                    typeOptions.forEach { (kindValue, typeLabel) ->
-                        val selected = kind == kindValue
-                        FilterChip(
-                            selected = selected,
-                            onClick = { kind = kindValue },
-                            label = { Text(typeLabel, fontSize = 13.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AppColors.Brand,
-                                selectedLabelColor = AppColors.OnBrand,
-                                containerColor = if (glassForm) glassChipContainer() else AppColors.SurfaceHi,
-                                labelColor = AppColors.TextSecondary
-                            ),
-                            border = if (glassForm) {
-                                FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = glassChipBorder(),
-                                    selectedBorderColor = Color.Transparent
-                                )
-                            } else {
-                                FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
-                            }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val glassForm = LocalEffect.current != PhoneEffect.CLASSIC
+                        val typeOptions = listOf(
+                            SourceKind.TVBOX to "TVBox 接口",
+                            SourceKind.EMBY to "Emby",
+                            SourceKind.LIVE to "直播源"
                         )
+                        typeOptions.forEach { (kindValue, typeLabel) ->
+                            val selected = kind == kindValue
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedKind = kindValue },
+                                label = { Text(typeLabel, fontSize = 13.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AppColors.Brand,
+                                    selectedLabelColor = AppColors.OnBrand,
+                                    containerColor = if (glassForm) glassChipContainer() else AppColors.SurfaceHi,
+                                    labelColor = AppColors.TextSecondary
+                                ),
+                                border = if (glassForm) {
+                                    FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = glassChipBorder(),
+                                        selectedBorderColor = Color.Transparent
+                                    )
+                                } else {
+                                    FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+                                }
+                            )
+                        }
                     }
-                }
 
-                Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(2.dp))
+                }
 
                 MobileFormField(
                     label = "来源名称",

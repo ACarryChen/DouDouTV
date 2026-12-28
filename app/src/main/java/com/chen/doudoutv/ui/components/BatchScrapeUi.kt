@@ -3,6 +3,8 @@ package com.chen.doudoutv.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -23,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -203,10 +206,9 @@ fun ScrapedBadge(rating: Double?, compact: Boolean) {
 /**
  * 手机端顶栏上的刮削按钮。
  *
- * 与详情页「播放」主按钮同一套材质（[ButtonMaterial.primaryStops] 品牌渐变实底
- * + 上缘内高光 + 对比色文字），圆角矩形。原来是胶囊 + 品牌薄底 + 蓝 TMDB 图标：
- * 胶囊违反 NF 形状口径，红底蓝字打架，薄底描边读起来像禁用态。
- * 按钮语义是「刮削」这个动作，署名交给海报角标和详情页，这里不再嵌图标。
+ * 与 AppButton 主按钮共用 [brandGlass] 深色品牌玻璃材质：同样的压深品牌渐变、
+ * 同色系描边、同等柔和品牌投影与按压反馈，不再单独画一套实底渐变。
+ * 尺寸更紧凑（顶栏 32dp 左右），文字/图标颜色仍取主按钮口径 [AppColors.OnBrand]。
  *
  * 空闲态是「刮削」；批次在跑时同一颗按钮变成「进度 + 取消」，
  * 位置不动 —— 用户随时能找到取消的地方。
@@ -221,14 +223,23 @@ fun PhoneScrapeButton(
     val brand = AppColors.Brand
     val brandSoft = AppColors.BrandSoft
     val contentColor = AppColors.OnBrand
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         Modifier
-            .clip(Radius.Md)
-            .background(
-                Brush.verticalGradient(ButtonMaterial.primaryStops(brand, brandSoft))
+            .shadow(
+                6.dp,
+                Radius.Md,
+                clip = false,
+                ambientColor = brand.copy(alpha = 0.26f),
+                spotColor = brand.copy(alpha = 0.32f)
             )
-            .border(1.dp, ButtonMaterial.highlightEdge, Radius.Md)
-            .clickable(onClick = onClick)
+            .brandGlass(Radius.Md, brand, brandSoft, LocalEffect.current, pressed)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Row(
