@@ -147,6 +147,9 @@ class ScrapeRepository(db: AppDatabase) {
                 result.posterUrls.ifEmpty { listOf(result.posterUrl) }
             ),
             backdropUrl = result.backdropUrl,
+            backdropUrls = ScrapedMetaEntity.encodeUrls(
+                result.backdropUrls.ifEmpty { listOf(result.backdropUrl) }
+            ),
             logoUrl = result.logoUrl,
             tagline = result.tagline,
             directorsJson = ScrapedMetaEntity.encodePeople(result.directors),
@@ -292,6 +295,45 @@ class ScrapeRepository(db: AppDatabase) {
 
     /** 片名里的剧集特征 */
     private val SERIES_TITLE = Regex("第\\s*[0-9一二三四五六七八九十]+\\s*季|[Ss]eason\\s*\\d+|连续剧|连载")
+
+    /**
+     * 后台补录横版多图：老缓存行只有单张 backdropUrl 时，TV 端全屏画廊需要多张横版背景。
+     * 只发一次网络请求并把结果写回 scraped_meta 的 backdropUrl/backdropUrls 两列，
+     * 不覆盖其余刮削字段；用户手动选中的背景图由 Prefs 单独记忆，不在这里改写。
+     */
+    suspend fun refreshBackdrops(
+        title: String,
+        year: Int,
+        rawKind: String,
+        genres: String = ""
+    ): TmdbClient.ScrapeResult? = withContext(Dispatchers.IO) {
+        if (ScrapeStrategy.resolve() != ScrapeEngine.TMDB) return@withContext null
+        val query = ScrapeTitle.forSearch(title)
+        val kind = scrapeKindOf(rawKind, title, genres)
+        val want = ScrapeCategory.ofSource(genres)
+        val exactKey = TmdbCache.keyOf(query, year, kind)
+        val titleKeys = listOf(TmdbCache.titleKeyOf(query, kind), TmdbCache.titleKeyOf(query, altKind(kind)))
+        val fetchKey = "$exactKey#c$want"
+        val fresh = runCatching {
+            TmdbCache.getOrFetch(fetchKey, ignoreNegative = true, forceRefresh = true) {
+                TmdbClient(Prefs.tmdbApiKey, Prefs.tmdbReadToken).scrape(
+                    query, year, kind, want, allowAltFallback = true
+                )
+            }
+        }.getOrNull() ?: return@withContext null
+        if (fresh.backdropUrls.size <= 1) return@withContext fresh
+        runCatching {
+            val stored = storedMeta(exactKey, titleKeys, want)
+            if (stored != null) {
+                metaDao.updateBackdrops(
+                    stored.scrapeKey,
+                    fresh.backdropUrl,
+                    ScrapedMetaEntity.encodeUrls(fresh.backdropUrls)
+                )
+            }
+        }
+        fresh
+    }
 
     /**
      * 清空刮削数据（设置页入口）：内存缓存、`scraped_meta` 表、media 行的 scrapedAt 标记一起抹掉，

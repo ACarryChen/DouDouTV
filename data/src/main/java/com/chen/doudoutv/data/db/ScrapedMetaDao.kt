@@ -41,6 +41,8 @@ data class ScrapedMetaEntity(
     /** 多张 TMDB 海报（w780），按展示顺序逗号分隔；首张与 [posterUrl] 同源 */
     val posterUrls: String = "",
     val backdropUrl: String,
+    /** 多张 TMDB 横版背景图（original），按展示顺序逗号分隔；首张与 [backdropUrl] 同源 */
+    val backdropUrls: String = "",
     val logoUrl: String,
     val tagline: String,
     // 导演与主演都是 [{name, role, imageUrl}] 这一份结构，序列化成 JSON 串存
@@ -60,7 +62,10 @@ data class ScrapedMetaEntity(
         tagline = tagline,
         directors = decodePeople(directorsJson),
         actors = decodePeople(castJson),
-        posterUrls = decodeUrls(posterUrls).ifEmpty { listOfNotNull(posterUrl.takeIf { it.isNotBlank() }) }
+        posterUrls = decodeUrls(posterUrls).ifEmpty { listOfNotNull(posterUrl.takeIf { it.isNotBlank() }) },
+        backdropUrls = decodeUrls(backdropUrls).ifEmpty {
+            listOfNotNull(backdropUrl.takeIf { it.isNotBlank() })
+        }
     )
 
     companion object {
@@ -123,6 +128,13 @@ interface ScrapedMetaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: ScrapedMetaEntity)
+
+    /** 旧缓存补录多张横版海报：只更新背景图两列，不覆盖用户其余刮削结果 */
+    @Query(
+        "UPDATE scraped_meta SET backdropUrl = :backdropUrl, backdropUrls = :backdropUrls " +
+            "WHERE scrapeKey = :scrapeKey"
+    )
+    suspend fun updateBackdrops(scrapeKey: String, backdropUrl: String, backdropUrls: String)
 
     /**
      * 批量查「这些 titleKey 里哪些已经刮过」：分类页一次给几十上百个片名，

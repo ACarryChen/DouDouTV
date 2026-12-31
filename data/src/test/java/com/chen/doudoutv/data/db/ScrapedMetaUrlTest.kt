@@ -54,7 +54,32 @@ class ScrapedMetaUrlTest {
         assertTrue(entity.toScrapeResult().posterUrls.isEmpty())
     }
 
-    private fun entity(posterUrl: String, posterUrls: String) = ScrapedMetaEntity(
+    @Test
+    fun `toScrapeResult returns stored multiple backdrops`() {
+        val entity = entity(
+            posterUrl = "",
+            posterUrls = "",
+            backdropUrl = "https://a/b1.jpg",
+            backdropUrls = "https://a/b1.jpg,https://a/b2.jpg"
+        )
+        assertEquals(
+            listOf("https://a/b1.jpg", "https://a/b2.jpg"),
+            entity.toScrapeResult().backdropUrls
+        )
+    }
+
+    @Test
+    fun `toScrapeResult falls back to single backdropUrl for old rows`() {
+        val entity = entity(posterUrl = "", posterUrls = "", backdropUrl = "https://a/old-b.jpg")
+        assertEquals(listOf("https://a/old-b.jpg"), entity.toScrapeResult().backdropUrls)
+    }
+
+    private fun entity(
+        posterUrl: String,
+        posterUrls: String,
+        backdropUrl: String = "",
+        backdropUrls: String = ""
+    ) = ScrapedMetaEntity(
         scrapeKey = "k",
         titleKey = "t",
         queryTitle = "q",
@@ -65,7 +90,8 @@ class ScrapedMetaUrlTest {
         rating = 8.0,
         posterUrl = posterUrl,
         posterUrls = posterUrls,
-        backdropUrl = "",
+        backdropUrl = backdropUrl,
+        backdropUrls = backdropUrls,
         logoUrl = "",
         tagline = "",
         directorsJson = "",

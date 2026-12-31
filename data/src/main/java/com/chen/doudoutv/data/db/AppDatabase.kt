@@ -12,7 +12,7 @@ import com.chen.doudoutv.data.model.SourceEntity
 
 @Database(
     entities = [SourceEntity::class, MediaEntity::class, HotTitleEntity::class, ScrapedMetaEntity::class],
-    version = 16,
+    version = 19,
     // schema 落档到 :data 的 data/schemas/：以后加索引之类的改动能用 Room 的自动迁移，
     // 也能拿历史 JSON 对比出漏写的迁移
     exportSchema = true
@@ -150,6 +150,72 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v16 → v17：scraped_meta 新增 backdropUrls（TMDB 多张横版背景图，逗号分隔）。
+         * 旧行升级后默认空串，读出时回落到单张 backdropUrl；TV 进详情后会后台补录一次多图。
+         */
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scraped_meta ADD COLUMN backdropUrls TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
+         * v17 / v18 → v19：scraped_meta 去掉 TMDB 详情摘要列。
+         * SQLite 老版本不支持 DROP COLUMN，且线上已存在 v18，重建表并只复制有效列。
+         */
+        private fun recreateScrapedMetaWithoutSummary(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `scraped_meta_new` (" +
+                    "`scrapeKey` TEXT NOT NULL, " +
+                    "`titleKey` TEXT NOT NULL, " +
+                    "`queryTitle` TEXT NOT NULL, " +
+                    "`kind` TEXT NOT NULL, " +
+                    "`year` INTEGER NOT NULL, " +
+                    "`overview` TEXT NOT NULL, " +
+                    "`genres` TEXT NOT NULL, " +
+                    "`rating` REAL NOT NULL, " +
+                    "`posterUrl` TEXT NOT NULL, " +
+                    "`posterUrls` TEXT NOT NULL, " +
+                    "`backdropUrl` TEXT NOT NULL, " +
+                    "`backdropUrls` TEXT NOT NULL, " +
+                    "`logoUrl` TEXT NOT NULL, " +
+                    "`tagline` TEXT NOT NULL, " +
+                    "`directorsJson` TEXT NOT NULL, " +
+                    "`castJson` TEXT NOT NULL, " +
+                    "`scrapedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`scrapeKey`))"
+            )
+            db.execSQL(
+                "INSERT INTO `scraped_meta_new` (" +
+                    "`scrapeKey`, `titleKey`, `queryTitle`, `kind`, `year`, `overview`, " +
+                    "`genres`, `rating`, `posterUrl`, `posterUrls`, `backdropUrl`, " +
+                    "`backdropUrls`, `logoUrl`, `tagline`, `directorsJson`, `castJson`, " +
+                    "`scrapedAt`) SELECT `scrapeKey`, `titleKey`, `queryTitle`, `kind`, " +
+                    "`year`, `overview`, `genres`, `rating`, `posterUrl`, `posterUrls`, " +
+                    "`backdropUrl`, `backdropUrls`, `logoUrl`, `tagline`, `directorsJson`, " +
+                    "`castJson`, `scrapedAt` FROM `scraped_meta`"
+            )
+            db.execSQL("DROP TABLE `scraped_meta`")
+            db.execSQL("ALTER TABLE `scraped_meta_new` RENAME TO `scraped_meta`")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_scraped_meta_titleKey` " +
+                    "ON `scraped_meta` (`titleKey`)"
+            )
+        }
+
+        private val MIGRATION_17_19 = object : Migration(17, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                recreateScrapedMetaWithoutSummary(db)
+            }
+        }
+
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                recreateScrapedMetaWithoutSummary(db)
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -224,7 +290,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
                         MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
                         MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_19, MIGRATION_18_19
                     )
                     // 这里刻意不调 fallbackToDestructiveMigration()：
                     // 它会在「漏写某段迁移」时静默整库重建，观看进度和收藏全丢且没有任何迹象，

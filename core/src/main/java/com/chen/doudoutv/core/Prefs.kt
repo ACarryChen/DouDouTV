@@ -18,6 +18,7 @@ object Prefs {
     private const val KEY_TV_CARD_MOTION = "tv_card_motion"
     private const val KEY_TONE_PREFIX = "detail_tone_"
     private const val KEY_DETAIL_POSTER_PREFIX = "detail_poster_"
+    private const val KEY_DETAIL_BACKDROP_PREFIX = "detail_backdrop_"
     private const val KEY_HOME_SOURCE_ID = "home_source_id"
     private const val KEY_HOME_SITE_KEY = "home_site_key"
     private const val KEY_HOME_SITE_OF_SOURCE = "home_site_of_source_"
@@ -226,6 +227,17 @@ object Prefs {
     fun putDetailPoster(mediaId: Long, url: String) {
         if (mediaId <= 0L || url.isBlank()) return
         sp.edit().putString(KEY_DETAIL_POSTER_PREFIX + mediaId, url).apply()
+    }
+
+    /** TV 详情页当前展示的横版背景图（按条目 id 持久化，与手机端竖版海报分开存） */
+    fun detailBackdrop(mediaId: Long): String {
+        if (mediaId <= 0L) return ""
+        return sp.getString(KEY_DETAIL_BACKDROP_PREFIX + mediaId, "").orEmpty()
+    }
+
+    fun putDetailBackdrop(mediaId: Long, url: String) {
+        if (mediaId <= 0L || url.isBlank()) return
+        sp.edit().putString(KEY_DETAIL_BACKDROP_PREFIX + mediaId, url).apply()
     }
 
     /** 是否已配置任一 TMDB 凭据 */

@@ -58,6 +58,13 @@ internal class ScrapeController(private val ctx: VmContext) {
         genres: String = ""
     ): TmdbClient.ScrapeResult? = scrapeRepo.scrapedMetaOf(title, year, kind, genres)
 
+    suspend fun refreshBackdrops(
+        title: String,
+        year: Int,
+        kind: String,
+        genres: String = ""
+    ): TmdbClient.ScrapeResult? = scrapeRepo.refreshBackdrops(title, year, kind, genres)
+
     suspend fun clearScrapeCache(): Int = scrapeRepo.clearScrapeCache()
 
     var batchState by mutableStateOf(BatchScrapeState())

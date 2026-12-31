@@ -67,6 +67,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MoreVert
 import coil.compose.AsyncImage
 import com.chen.doudoutv.MainActivity
@@ -92,6 +94,7 @@ import com.chen.doudoutv.data.model.splitCastNames
 import com.chen.doudoutv.data.tvbox.HtmlText
 import com.chen.doudoutv.data.tmdb.ScrapeCategory
 import com.chen.doudoutv.data.tmdb.ScrapeTitle
+import com.chen.doudoutv.data.tmdb.TmdbClient
 import com.chen.doudoutv.ui.LibraryViewModel
 import com.chen.doudoutv.ui.detail.FocusColorCache
 import com.chen.doudoutv.ui.detail.fallbackColorFromTitle
@@ -204,6 +207,7 @@ fun TvDetailScreen(
     val showSkipDialogState = remember { mutableStateOf(false) }
     val showOverflowMenuState = remember { mutableStateOf(false) }
     val showScrapeDialogState = remember { mutableStateOf(false) }
+    val showPosterGalleryState = remember { mutableStateOf(false) }
 
     // 详情页期间把 MainActivity 的 finish() 拦下来：爬虫壳拉详情（网盘线路）时会顺手结束宿主，
     // 不拦就会「点详情直接闪退」。
@@ -226,6 +230,8 @@ fun TvDetailScreen(
     var manualTmdb by manualTmdbState
     val loadingState = remember { mutableStateOf(true) }
     var loading by loadingState
+    val retryTickState = remember(mediaId) { mutableStateOf(0) }
+    var retryTick by retryTickState
 
     /** 分季 + 分页：几百集的剧直接一屏铺满很难找，先按季过滤再按页翻 */
     val selectedSeasonState = remember(mediaId) { mutableStateOf(0) }
@@ -261,6 +267,7 @@ fun TvDetailScreen(
     val favoriteFocusRequester = remember { FocusRequester() }
     val overflowFocusRequester = remember { FocusRequester() }
     val playFocusRequester = remember { FocusRequester() }
+    val posterFocusRequester = remember { FocusRequester() }
     val controlsFocusRequester = remember { FocusRequester() }
     val firstEpFocusRequester = remember { FocusRequester() }
     /**
@@ -333,7 +340,7 @@ fun TvDetailScreen(
         if (tmdb == null) tmdb = vm.tmdbCached(seed.title, seed.year, seed.kind, seed.genres)
     }
 
-    LaunchedEffect(mediaId) {
+    LaunchedEffect(mediaId, retryTick) {
         manualTmdb = false
         showOverflowMenuState.value = false
         showScrapeDialogState.value = false
@@ -381,15 +388,6 @@ fun TvDetailScreen(
     var skeletonArmed by skeletonArmedState
     val reveal = remember(mediaId) { Animatable(1f) }
     LaunchedEffect(loading) { tvPlaySkeletonReveal(loading, skeletonArmedState, reveal) }
-
-    // 取色：与手机端一致，用 Coil ImageLoader 直接解码 bitmap，失败回退标题哈希色
-    val tvContext = LocalContext.current
-    // 依赖里带上 tmdb 的两个图：刮削完成后海报换了，主色要跟着重算
-    LaunchedEffect(media?.posterUrl, media?.backdropUrl, tmdb?.posterUrl, tmdb?.backdropUrl) {
-        val m = media ?: return@LaunchedEffect
-        // 解码/写库本体在 [tvResolveDominantColor]，同样为方法体积外移
-        tvResolveDominantColor(tvContext, m, tmdb, dominantState)
-    }
 
     /**
      * 进页与「界面每次回到前台」都要把焦点站好（规范 R7）：
@@ -448,6 +446,30 @@ fun TvDetailScreen(
     }
 
     val item = media
+
+    // TV 全屏横版海报：翻页退出时记住了哪张，下次进同一条目继续用它做详情页背景。
+    val chosenBackdropState = remember(item?.id) {
+        mutableStateOf(
+            item?.id?.takeIf { it > 0L }?.let { Prefs.detailBackdrop(it) }.orEmpty()
+        )
+    }
+    var chosenBackdrop by chosenBackdropState
+
+    // 老缓存行只有单张 backdropUrl：后台补录一次多张 TMDB 横版，不阻塞首屏展示。
+    LaunchedEffect(item?.id, tmdb?.backdropUrls?.size) {
+        val m = item ?: return@LaunchedEffect
+        val t = tmdb ?: return@LaunchedEffect
+        if (t.backdropUrls.size <= 1) {
+            val fresh = runCatching {
+                vm.refreshBackdrops(m.title, m.year, m.kind, m.genres)
+            }.getOrNull()
+            if (fresh != null && fresh.backdropUrls.size > 1) {
+                tmdb = fresh
+            }
+        }
+    }
+
+
 
     // 主演名单源数据：Emby 刮削优先、TMDB 补齐，最后才回落到源自己给的 vod_actor。
     val sourceActorNames = splitCastNames(item?.actors.orEmpty())
@@ -571,8 +593,21 @@ fun TvDetailScreen(
 
     // 图一律「刮来的优先」，与手机端同一口径：源站那张常常是豆瓣缩略图，
     // Emby 公共片库的图也一样糙；刮不到时（字段为空）自然回落到条目自己的图。
-    val backdrop = tmdb?.backdropUrl.orEmpty().ifBlank {
-        item?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty()
+    // 用户在 TV 全屏海报里手动选过的横版海报排第一。
+    val backdrops = remember(
+        tmdb?.backdropUrl, tmdb?.backdropUrls,
+        item?.backdropUrl, item?.posterUrl, tmdb?.posterUrl, chosenBackdrop
+    ) {
+        buildTvFullscreenBackdrops(tmdb, item, chosenBackdrop)
+    }
+    // 只从横版候选里取背景：选中背景（若仍是竖版老偏好会被列表剔除）> TMDB 横版 > 条目横版
+    val backdrop = backdrops.firstOrNull().orEmpty()
+    // 取色只解码当前展示的那张横版背景，不再碰竖版海报；换了刮削结果或选中背景后主色跟着重算
+    val tvContext = LocalContext.current
+    LaunchedEffect(backdrop, media?.id) {
+        val m = media ?: return@LaunchedEffect
+        // 解码/写库本体在 [tvResolveDominantColor]，同样为方法体积外移
+        tvResolveDominantColor(tvContext, m, backdrop, dominantState)
     }
     val logo = tmdb?.logoUrl.orEmpty().ifBlank { item?.logoUrl.orEmpty() }
 
@@ -592,11 +627,12 @@ fun TvDetailScreen(
             mediaState, episodesState, resumeEpisodeState,
             selectedSeasonState, epPageState, recallEpisodeIdState,
             selectedPlaySourceState, showSkipDialogState, focusedEpIdState,
-            showOverflowMenuState, showScrapeDialogState, tmdbState, manualTmdbState
+            showOverflowMenuState, showScrapeDialogState, tmdbState, manualTmdbState,
+            showPosterGalleryState
         ),
         focus = TvDetailBodyFocus(
-            favoriteFocusRequester, overflowFocusRequester, playFocusRequester, controlsFocusRequester,
-            firstEpFocusRequester, pageFocusRequester, mediaInfoFocusRequester,
+            favoriteFocusRequester, overflowFocusRequester, playFocusRequester, posterFocusRequester,
+            controlsFocusRequester, firstEpFocusRequester, pageFocusRequester, mediaInfoFocusRequester,
             epStand, stand
         ),
         ui = TvDetailBodyUi(
@@ -606,6 +642,7 @@ fun TvDetailScreen(
             topColor = topColor,
             bottomColor = bottomColor,
             backdrop = backdrop,
+            backdrops = backdrops,
             logo = logo,
             directors = directors,
             scraped = scraped,
@@ -632,7 +669,15 @@ fun TvDetailScreen(
         scrollState = scrollState,
         scope = scope,
         publishStand = { target -> publishStand(target) },
-        onPlay = onPlay
+        onPlay = onPlay,
+        onSelectBackdrop = { url ->
+            chosenBackdrop = url
+            item?.id?.takeIf { it > 0L }?.let { Prefs.putDetailBackdrop(it, url) }
+        },
+        onRetry = {
+            loadingState.value = true
+            retryTick += 1
+        }
     )
 }
 
@@ -653,7 +698,8 @@ private class TvDetailBodySink(
     val showOverflowMenu: MutableState<Boolean>,
     val showScrapeDialog: MutableState<Boolean>,
     val tmdb: MutableState<com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult?>,
-    val manualTmdb: MutableState<Boolean>
+    val manualTmdb: MutableState<Boolean>,
+    val showPosterGallery: MutableState<Boolean>
 )
 
 /** 页面焦点锚点与落点：纯对象引用，Body 只把它们转交给各区块接线用 */
@@ -661,6 +707,7 @@ private class TvDetailBodyFocus(
     val favorite: FocusRequester,
     val overflow: FocusRequester,
     val play: FocusRequester,
+    val poster: FocusRequester,
     val controls: FocusRequester,
     val firstEp: FocusRequester,
     val page: FocusRequester,
@@ -677,6 +724,7 @@ private class TvDetailBodyUi(
     val topColor: State<Color>,
     val bottomColor: State<Color>,
     val backdrop: String,
+    val backdrops: List<String>,
     val logo: String,
     val directors: String,
     val scraped: EmbyClient.ItemDetail?,
@@ -719,7 +767,9 @@ private fun TvDetailScreenBody(
     scrollState: ScrollState,
     scope: CoroutineScope,
     publishStand: (FocusRequester) -> Modifier,
-    onPlay: (Long) -> Unit
+    onPlay: (Long) -> Unit,
+    onSelectBackdrop: (String) -> Unit,
+    onRetry: () -> Unit
 ) {
     // 容器拆包回原主函数的局部同名变量，下面整段 Box 树因此一个字都不用改
     var media by sink.media
@@ -732,11 +782,13 @@ private fun TvDetailScreenBody(
     var showSkipDialog by sink.showSkipDialog
     var showOverflowMenu by sink.showOverflowMenu
     var showScrapeDialog by sink.showScrapeDialog
+    var showPosterGallery by sink.showPosterGallery
     val item = media
     val loading = ui.loading
     val skeletonArmed = ui.skeletonArmed
     val reveal = ui.reveal
     val backdrop = ui.backdrop
+    val backdrops = ui.backdrops
     val logo = ui.logo
     val directors = ui.directors
     val scraped = ui.scraped
@@ -762,12 +814,36 @@ private fun TvDetailScreenBody(
     val favoriteFocusRequester = focus.favorite
     val overflowFocusRequester = focus.overflow
     val playFocusRequester = focus.play
+    val posterFocusRequester = focus.poster
     val controlsFocusRequester = focus.controls
     val firstEpFocusRequester = focus.firstEp
     val pageFocusRequester = focus.page
     val mediaInfoFocusRequester = focus.mediaInfo
     val epStand = focus.epStand
     val stand = focus.stand
+
+    val retryFocusRequester = remember { FocusRequester() }
+    var retryPending by remember { mutableStateOf(false) }
+    val showEpisodesEmpty = !loading && item != null &&
+        item.kind == MediaKind.SERIES && !hasEpisodes
+
+    LaunchedEffect(loading, item?.id, showEpisodesEmpty) {
+        if (loading) return@LaunchedEffect
+        when {
+            item == null || showEpisodesEmpty -> {
+                retryPending = false
+                delay(180)
+                if (!loading && (item == null || showEpisodesEmpty)) {
+                    runCatching { retryFocusRequester.requestFocus() }
+                }
+            }
+            retryPending -> {
+                retryPending = false
+                withFrameNanos { }
+                runCatching { playFocusRequester.requestFocus() }
+            }
+        }
+    }
 
     /**
      * 换播放源（网盘 / 线路）之后，把这一页接回用户原来那集。
@@ -860,6 +936,7 @@ private fun TvDetailScreenBody(
                 }
             }.orEmpty()
             ).let { HtmlText.strip(it) }
+        val tagline = tmdb?.tagline?.trim().orEmpty()
         var descOverflow by remember(item?.id, overview) { mutableStateOf(false) }
         val descFocusRequester = remember { FocusRequester() }
         var descExpanded by remember(item?.id) { mutableStateOf(false) }
@@ -882,6 +959,7 @@ private fun TvDetailScreenBody(
          */
         val belowPlay: FocusRequester = when {
             descTruncated -> descFocusRequester
+            showEpisodesEmpty -> retryFocusRequester
             hasEpisodes && hasControlAnchor -> controlsFocusRequester
             hasEpisodes -> firstEpFocusRequester
             hasCast -> castFocusRequesters.first()
@@ -893,6 +971,7 @@ private fun TvDetailScreenBody(
          * 电影没有分集时直接落到主演，这就是整页最后一站。
          */
         val belowDesc: FocusRequester = when {
+            showEpisodesEmpty -> retryFocusRequester
             hasEpisodes && hasControlAnchor -> controlsFocusRequester
             hasEpisodes -> firstEpFocusRequester
             hasCast -> castFocusRequesters.first()
@@ -929,7 +1008,7 @@ private fun TvDetailScreenBody(
         val episodeDownModifier = Modifier.onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionDown) {
                 false
-            } else if (hasEpisodes || descTruncated || hasCast || hasMediaInfoPanel) {
+            } else if (hasEpisodes || descTruncated || hasCast || hasMediaInfoPanel || showEpisodesEmpty) {
                 enterEpisodeSection(belowPlay)
                 true
             } else {
@@ -971,7 +1050,25 @@ private fun TvDetailScreenBody(
                 if (!loading) {
                     TvEmptyState(
                         "找不到该内容",
-                        modifier = Modifier.fillMaxWidth().height(420.dp)
+                        hint = "请检查网络或数据源后重试",
+                        modifier = Modifier.fillMaxWidth().height(420.dp),
+                        action = {
+                            TvPillButton(
+                                text = "重试",
+                                primary = true,
+                                size = TvButtonSize.Md,
+                                modifier = Modifier
+                                    .focusRequester(retryFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    },
+                                onClick = {
+                                    retryPending = true
+                                    onRetry()
+                                }
+                            )
+                        }
                     )
                 }
             } else {
@@ -992,11 +1089,16 @@ private fun TvDetailScreenBody(
                         episodes = episodes,
                         playSources = playSources,
                         badgeInfo = badgeInfo,
+                        tmdb = tmdb,
+                        tagline = tagline,
                         tmdbAvailable = tmdb != null,
                         resumeEpisode = resumeEpisode,
                         favoriteFocusRequester = favoriteFocusRequester,
                         overflowFocusRequester = overflowFocusRequester,
                         playFocusRequester = playFocusRequester,
+                        posterFocusRequester = posterFocusRequester,
+                        posterEnabled = backdrops.isNotEmpty(),
+                        onOpenPosterGallery = { showPosterGallery = true },
                         publishStand = { target -> publishStand(target) },
                         restoreHeader = { restoreHeaderComposition() },
                         belowPlay = belowPlay,
@@ -1108,12 +1210,33 @@ private fun TvDetailScreenBody(
                                     onPlay(id)
                                 }
                             )
-                        } else if (!loading && item.kind == MediaKind.SERIES) {
-                            // 剧集但分集为空：加载失败时给用户一个明确提示，而不是一块空白
+                        } else if (showEpisodesEmpty) {
+                            // 剧集但分集为空：给出明确提示和可聚焦的重试入口
                             TvEmptyState(
                                 "暂无分集信息",
                                 hint = "数据源可能未返回剧集列表，请稍后重试",
-                                modifier = Modifier.fillMaxWidth().height(160.dp)
+                                modifier = Modifier.fillMaxWidth().height(260.dp),
+                                action = {
+                                    TvPillButton(
+                                        text = "重试",
+                                        primary = true,
+                                        size = TvButtonSize.Md,
+                                        modifier = Modifier
+                                            .focusRequester(retryFocusRequester)
+                                            .focusProperties {
+                                                up = if (descTruncated) descFocusRequester else playFocusRequester
+                                                down = when {
+                                                    hasCast -> castFocusRequesters.first()
+                                                    hasMediaInfoPanel -> mediaInfoFocusRequester
+                                                    else -> FocusRequester.Cancel
+                                                }
+                                            },
+                                        onClick = {
+                                            retryPending = true
+                                            onRetry()
+                                        }
+                                    )
+                                }
                             )
                         }
 
@@ -1214,6 +1337,33 @@ private fun TvDetailScreenBody(
                     )
                 }
             }
+        }
+
+        // ---------- TV 全屏横版海报画廊 ----------
+        if (showPosterGallery && item != null && backdrops.isNotEmpty()) {
+            TvPosterGalleryDialog(
+                backdrops = backdrops,
+                initialBackdrop = backdrop,
+                title = item.title,
+                logoUrl = logo,
+                rating = tmdb?.rating?.takeIf { it > 0.0 } ?: item.rating,
+                year = item.year,
+                genres = tmdb?.genres?.takeIf { it.isNotBlank() } ?: item.genres,
+                overview = overview,
+                directors = directors,
+                cast = tvCast.take(4).joinToString(" / ") { it.name },
+                badgeInfo = badgeInfo,
+                tmdbAvailable = tmdb != null,
+                onClose = { url ->
+                    showPosterGallery = false
+                    onSelectBackdrop(url)
+                    scope.launch {
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        tvMoveFocus(posterFocusRequester)
+                    }
+                }
+            )
         }
         // 遥控器 Back 键 = TvApp.BackHandler 统一处理，不再显示页面内返回按钮
 
@@ -1424,26 +1574,28 @@ private suspend fun tvDetailLoadChain(vm: LibraryViewModel, mediaId: Long, s: Tv
     }
 }
 
-/** 首帧种子色：持久化的取色结果优先，其次内存缓存，最后标题哈希色 */
+/** 首帧种子色：持久化的取色结果优先，其次内存缓存，最后标题哈希色；只认横版背景 */
 private fun seedDominantColor(seed: MediaEntity?): Color = seed?.let {
-    val persisted = Prefs.detailTone(it.title).takeIf { tone -> tone != 0 }
-    if (persisted != null) Color(persisted)
-    else FocusColorCache.get(it.posterUrl.ifBlank { it.backdropUrl })
-        ?: fallbackColorFromTitle(it.title)
+    val backdrop = it.backdropUrl
+    if (backdrop.isBlank()) {
+        fallbackColorFromTitle(it.title)
+    } else {
+        val persisted = Prefs.detailTone(it.title).takeIf { tone -> tone != 0 }
+        if (persisted != null) Color(persisted)
+        else FocusColorCache.get(backdrop) ?: fallbackColorFromTitle(it.title)
+    }
 } ?: AppColors.Bg
 
 /**
- * 取色：与手机端一致，用 Coil ImageLoader 直接解码 bitmap，失败回退标题哈希色。
- * 取色要跟页面上真正显示的那张图一致，不能停留在源站那张豆瓣图上。
+ * 取色：用 Coil ImageLoader 直接解码当前横版背景 bitmap，失败回退标题哈希色。
+ * 详情页只展示横版海报，取色绝不回落到竖版 poster。
  */
 private suspend fun tvResolveDominantColor(
     context: android.content.Context,
     media: MediaEntity,
-    tmdb: com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult?,
+    url: String,
     dominant: MutableState<Color>
 ) {
-    val scrapedArt = tmdb?.posterUrl.orEmpty().ifBlank { tmdb?.backdropUrl.orEmpty() }
-    val url = scrapedArt.ifBlank { media.posterUrl.ifBlank { media.backdropUrl } }
     if (url.isBlank()) {
         dominant.value = fallbackColorFromTitle(media.title)
         return
@@ -1517,10 +1669,9 @@ private fun computeTvCast(
 @Composable
 private fun TvDetailBackdropScrim(backdrop: String, title: String?, topColor: State<Color>) {
     if (backdrop.isNotBlank()) {
-        AsyncImage(
-            model = backdrop,
+        TvFadeImage(
+            url = backdrop,
             contentDescription = title,
-            contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
         // 纵向：顶部 30% 黑 → 中段透明 → 底部完全收进主色
@@ -1569,11 +1720,16 @@ private fun TvDetailHeroHeader(
     episodes: List<MediaEntity>,
     playSources: List<String>,
     badgeInfo: FormatProbe.Info,
+    tmdb: TmdbClient.ScrapeResult?,
+    tagline: String,
     tmdbAvailable: Boolean,
     resumeEpisode: MediaEntity?,
     favoriteFocusRequester: FocusRequester,
     overflowFocusRequester: FocusRequester,
     playFocusRequester: FocusRequester,
+    posterFocusRequester: FocusRequester,
+    posterEnabled: Boolean,
+    onOpenPosterGallery: () -> Unit,
     publishStand: (FocusRequester) -> Modifier,
     restoreHeader: () -> Unit,
     belowPlay: FocusRequester,
@@ -1614,10 +1770,28 @@ private fun TvDetailHeroHeader(
             )
         }
 
+        // 标语放在标题与元信息之间，弱化处理，不抢主标题
+        if (tagline.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = tagline,
+                color = PageMeta,
+                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 560.dp)
+            )
+        }
+
         // 元信息放在标题与徽章之间，形成层级节奏：
-        // 大标题 → 元信息 → 徽章 → 按钮，各档字号都由 TvTypography 决定
+        // 大标题 → 标语 → 元信息 → 徽章 → 按钮，各档字号都由 TvTypography 决定
         Spacer(Modifier.height(8.dp))
-        TvMetaRow(item)
+        TvMetaRow(
+            item = item,
+            genresRaw = tmdb?.genres?.takeIf { it.isNotBlank() } ?: item.genres,
+            genreLimit = 3,
+            rating = tmdb?.rating?.takeIf { it > 0.0 } ?: item.rating
+        )
         Spacer(Modifier.height(10.dp))
         // TVBox 源的画质来自详情入库时的文件名推测 + 播放期真实轨道回写；
         // 源自己给的更新状态/集数/线路数照旧保留，两类信息一起排。
@@ -1655,6 +1829,16 @@ private fun TvDetailHeroHeader(
             .then(restoreHeaderOnFocus)
             .then(publishStand(playFocusRequester))
             .focusProperties {
+                up = favoriteFocusRequester
+                down = belowPlay
+            }
+            .then(episodeDownModifier)
+        val posterFocusModifier = Modifier
+            .focusRequester(posterFocusRequester)
+            .then(restoreHeaderOnFocus)
+            .then(publishStand(posterFocusRequester))
+            .focusProperties {
+                left = playFocusRequester
                 up = favoriteFocusRequester
                 down = belowPlay
             }
@@ -1698,29 +1882,39 @@ private fun TvDetailHeroHeader(
                         onPlayId(target)
                     }
                 )
-                if (item.positionMs > 5_000L || resumeEp != null) {
-                    TvPillButton(
-                        text = "从头开始",
-                        primary = false,
-                        // 次操作取中档：比主按钮小一档，但仍是同一字号
-                        size = TvButtonSize.Md,
-                        modifier = Modifier
-                            .then(restoreHeaderOnFocus)
-                            .focusProperties {
-                                up = favoriteFocusRequester
-                                down = belowPlay
-                            }
-                            .then(episodeDownModifier),
-                        onClick = {
-                            // 「从头开始」归零的必须是真正要播的那条：
-                            // 从「继续观看」进来时 item 是剧集壳，进度写在分集行上
-                            val target = resumeEp ?: item
-                            vm.resetPosition(target.id)
-                            TvNavHistory.playedEpisodeId = target.id
-                            onPlayId(target.id)
+            }
+            // 全屏海报入口：与手机端同款 Fullscreen 图标，紧挨播放按钮
+            if (posterEnabled) {
+                TvIconButton(
+                    icon = Icons.Filled.Fullscreen,
+                    contentDescription = "全屏海报",
+                    sizeDp = 50.dp,
+                    modifier = posterFocusModifier,
+                    onClick = onOpenPosterGallery
+                )
+            }
+            if (!seriesUnwatched && (item.positionMs > 5_000L || resumeEp != null)) {
+                TvPillButton(
+                    text = "从头开始",
+                    primary = false,
+                    // 次操作取中档：比主按钮小一档，但仍是同一字号
+                    size = TvButtonSize.Md,
+                    modifier = Modifier
+                        .then(restoreHeaderOnFocus)
+                        .focusProperties {
+                            up = favoriteFocusRequester
+                            down = belowPlay
                         }
-                    )
-                }
+                        .then(episodeDownModifier),
+                    onClick = {
+                        // 「从头开始」归零的必须是真正要播的那条：
+                        // 从「继续观看」进来时 item 是剧集壳，进度写在分集行上
+                        val target = resumeEp ?: item
+                        vm.resetPosition(target.id)
+                        TvNavHistory.playedEpisodeId = target.id
+                        onPlayId(target.id)
+                    }
+                )
             }
         }
     }
@@ -2998,14 +3192,12 @@ private fun TvEpisodeMediaInfoPanel(
                         fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f)
                     )
                     if (videoSub.isNotBlank()) {
                         Spacer(Modifier.width(12.dp))
                         Text(videoSub, color = PageMeta, fontSize = 12.sp, maxLines = 1)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text("来自 Emby 媒体流 · 无需播放", color = PageMuted, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(10.dp))
 
@@ -3017,7 +3209,6 @@ private fun TvEpisodeMediaInfoPanel(
                 ) {
                     if (hasVideoLine) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("视频", color = PageMeta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
                             if (info.resolution.isNotBlank()) {
                                 Text(info.resolution, color = PageTitle, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                             }
@@ -3048,104 +3239,108 @@ private fun TvEpisodeMediaInfoPanel(
                     }
                 }
 
-                // 第二行：音轨横铺（最多展示 3 条，总数在标签里）
+                // 第二行：音轨单列（最多展示 3 条，总数在标签里）
                 if (info.audioTracks.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Edge.Hairline))
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Text(
                             "音频 · ${info.audioTracks.size} 条",
                             color = PageMeta,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.width(84.dp).padding(top = 2.dp)
                         )
-                        info.audioTracks.take(3).forEachIndexed { idx, track ->
-                            if (idx > 0) Box(Modifier.width(1.dp).height(24.dp).background(Edge.Hairline))
-                            Row(
-                                Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    track.language.ifBlank { "音轨 ${idx + 1}" },
-                                    color = PageSection,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (track.isDefault) {
-                                    Text("默认", color = PageMuted, fontSize = 11.sp)
-                                }
-                                val spec = listOfNotNull(
-                                    track.codec.takeIf { it.isNotBlank() },
-                                    track.channels.takeIf { it.isNotBlank() },
-                                    "Atmos".takeIf { track.atmos },
-                                    fmtSampleRate(track.sampleRate).takeIf { it.isNotBlank() },
-                                    fmtMediaBitrate(track.bitrate).takeIf { it.isNotBlank() }
-                                ).joinToString(" · ")
-                                if (spec.isNotBlank()) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            info.audioTracks.take(3).forEachIndexed { idx, track ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
-                                        spec,
-                                        color = PageMeta,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        track.language.ifBlank { "音轨 ${idx + 1}" },
+                                        color = PageSection,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                    if (track.isDefault) {
+                                        Text("默认", color = PageMuted, fontSize = 11.sp)
+                                    }
+                                    val spec = listOfNotNull(
+                                        track.codec.takeIf { it.isNotBlank() },
+                                        track.channels.takeIf { it.isNotBlank() },
+                                        "Atmos".takeIf { track.atmos },
+                                        fmtSampleRate(track.sampleRate).takeIf { it.isNotBlank() },
+                                        fmtMediaBitrate(track.bitrate).takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    if (spec.isNotBlank()) {
+                                        Text(
+                                            spec,
+                                            color = PageMeta,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 第三行：字幕横铺（最多展示 3 条，总数在标签里），追加在音频下方
+                // 第三行：字幕单列（最多展示 3 条，总数在标签里）
                 if (info.subtitleTracks.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Edge.Hairline))
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Text(
                             "字幕 · ${info.subtitleTracks.size} 条",
                             color = PageMeta,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.width(84.dp).padding(top = 2.dp)
                         )
-                        info.subtitleTracks.take(3).forEachIndexed { idx, sub ->
-                            if (idx > 0) Box(Modifier.width(1.dp).height(24.dp).background(Edge.Hairline))
-                            Row(
-                                Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    sub.language.ifBlank { "字幕 ${idx + 1}" },
-                                    color = PageSection,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (sub.isDefault) {
-                                    Text("默认", color = PageMuted, fontSize = 11.sp)
-                                }
-                                if (sub.forced) {
-                                    Text("强制", color = PageMuted, fontSize = 11.sp)
-                                }
-                                if (sub.codec.isNotBlank()) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            info.subtitleTracks.take(3).forEachIndexed { idx, sub ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Text(
-                                        sub.codec,
-                                        color = PageMeta,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        sub.language.ifBlank { "字幕 ${idx + 1}" },
+                                        color = PageSection,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                    if (sub.isDefault) {
+                                        Text("默认", color = PageMuted, fontSize = 11.sp)
+                                    }
+                                    if (sub.forced) {
+                                        Text("强制", color = PageMuted, fontSize = 11.sp)
+                                    }
+                                    if (sub.codec.isNotBlank()) {
+                                        Text(
+                                            sub.codec,
+                                            color = PageMeta,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }

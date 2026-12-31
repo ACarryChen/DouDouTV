@@ -1040,17 +1040,40 @@ fun TvEmptyState(
     }
 }
 
+/** 统一类型分隔口径：支持中英文逗号、顿号、斜杠与空白，去重后按上限截取 */
+internal fun parseTvGenres(raw: String?, max: Int = 3): List<String> {
+    if (raw.isNullOrBlank() || max <= 0) return emptyList()
+    return raw.split(',', '，', '、', '/', ' ', '\t', ';', '；', '|')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(max)
+}
+
+internal fun formatTvGenres(raw: String?, max: Int = 3): String =
+    parseTvGenres(raw, max).joinToString(" / ")
+
+internal fun formatTvRating(rating: Double): String =
+    String.format(java.util.Locale.US, "★ %.1f", rating)
+
 /**
  * TV 端元信息行：年份 · 类型 · 评分，中间用圆点分隔。
- * 时长不进这一行；评分沿用手机端口径 `★ 8.5`，源站没给、也没刮到（0 分）时整项跳过。
+ * 评分沿用手机端口径 ★ 8.5，源站没给、也没刮到（0 分）时整项跳过。
  * 权重介于标题与徽章之间：bodyMedium + Meta 级白。
  */
 @Composable
-fun TvMetaRow(item: MediaEntity, modifier: Modifier = Modifier) {
+fun TvMetaRow(
+    item: MediaEntity,
+    modifier: Modifier = Modifier,
+    genresRaw: String = item.genres,
+    genreLimit: Int = 1,
+    rating: Double = item.rating
+) {
     val bits = buildList {
         if (item.year > 0) add(item.year.toString())
-        if (item.genres.isNotBlank()) add(item.genres.split(",", "/", " ", "，").first().trim())
-        if (item.rating > 0.0) add(String.format(java.util.Locale.US, "★ %.1f", item.rating))
+        val genres = formatTvGenres(genresRaw, genreLimit)
+        if (genres.isNotBlank()) add(genres)
+        if (rating > 0.0) add(formatTvRating(rating))
     }.filter { it.isNotBlank() }
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -1066,7 +1089,9 @@ fun TvMetaRow(item: MediaEntity, modifier: Modifier = Modifier) {
             Text(
                 text = s,
                 color = if (onDark) TvPageText.Meta else TvText.Meta,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

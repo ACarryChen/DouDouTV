@@ -294,6 +294,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         genres: String = ""
     ): com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult? =
         scrape.tmdbCached(title, year, kind, genres)
+    suspend fun refreshBackdrops(
+        title: String,
+        year: Int,
+        kind: String,
+        genres: String = ""
+    ): com.chen.doudoutv.data.tmdb.TmdbClient.ScrapeResult? =
+        scrape.refreshBackdrops(title, year, kind, genres)
     suspend fun clearScrapeCache(): Int = scrape.clearScrapeCache()
     val batchState: BatchScrapeState get() = scrape.batchState
     val scrapeEpoch: Int get() = scrape.scrapeEpoch

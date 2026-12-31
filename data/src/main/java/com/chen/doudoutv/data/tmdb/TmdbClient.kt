@@ -46,7 +46,9 @@ class TmdbClient(
         val directors: List<Person> = emptyList(),
         val actors: List<Person> = emptyList(),
         /** 全屏海报页用：按顺序去重的多张 TMDB 海报（w780），第一张与主海报同源 */
-        val posterUrls: List<String> = emptyList()
+        val posterUrls: List<String> = emptyList(),
+        /** TV 全屏横版画廊用：按顺序去重的多张 TMDB 横版背景图（original），第一张与主背景同源 */
+        val backdropUrls: List<String> = emptyList()
     )
 
     data class Person(val name: String, val role: String, val imageUrl: String)
@@ -178,6 +180,16 @@ class TmdbClient(
             }.orEmpty()
         val posterPaths = pickPosterPaths(posterPath, posterCandidates, MAX_POSTERS)
         val primaryPosterPath = posterPaths.firstOrNull().orEmpty()
+        val backdropCandidates = images?.optJSONArray("backdrops")
+            ?.mapObjects { obj ->
+                PosterCandidate(
+                    path = obj.optString("file_path", ""),
+                    score = obj.optDouble("vote_average", 0.0),
+                    votes = obj.optInt("vote_count", 0)
+                )
+            }.orEmpty()
+        val backdropPaths = pickPosterPaths(backdropPath, backdropCandidates, MAX_BACKDROPS)
+        val backdropUrls = backdropPaths.map { imageUrl(it, "original") }.filter { it.isNotBlank() }
 
         val credits = detail.optJSONObject("credits")
         val directors = credits?.optJSONArray("crew")
@@ -212,12 +224,13 @@ class TmdbClient(
             rating = detail.optDouble("vote_average", 0.0),
             genres = genres,
             posterUrl = imageUrl(primaryPosterPath, "w500"),
-            backdropUrl = imageUrl(backdropPath, "original"),
+            backdropUrl = backdropUrls.firstOrNull().orEmpty(),
             logoUrl = imageUrl(logoPath, "original"),
             tagline = detail.optString("tagline", ""),
             directors = directors,
             actors = actors,
-            posterUrls = posterPaths.map { imageUrl(it, "w780") }
+            posterUrls = posterPaths.map { imageUrl(it, "w780") },
+            backdropUrls = backdropUrls
         )
     }
 
@@ -363,6 +376,9 @@ class TmdbClient(
 
         /** 全屏海报页最多保留几张，避免 TMDB 几十张海报把详情页撑爆 */
         internal const val MAX_POSTERS = 8
+
+        /** TV 全屏横版海报最多保留几张 */
+        internal const val MAX_BACKDROPS = 8
 
         /** 主海报固定放第一张，其余按评分/票数排序，去重后最多保留 [max] 张 */
         internal fun pickPosterPaths(
